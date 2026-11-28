@@ -1,0 +1,409 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import { Copy, Trash2, AlertTriangle, Braces } from "lucide-react";
+import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
+import { NodeIcon } from "@/components/NodeIcon";
+import { ModelPicker } from "@/components/ModelPicker";
+import { Badge, Button, Input, Label, Select, Textarea, Toggle, cn } from "@/components/ui";
+import { useEditor, type FlowNode } from "./store";
+
+type Insertable = HTMLInputElement | HTMLTextAreaElement;
+
+export function ConfigPanel({ onDelete }: { onDelete: (id: string) => void }) {
+  const selectedId = useEditor((s) => s.selectedId);
+  const node = useEditor((s) => s.nodes.find((n) => n.id === s.selectedId));
+  if (!selectedId || !node) return <WorkflowSettings />;
+  return <NodeConfig key={node.id} node={node} onDelete={onDelete} />;
+}
+
+function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string) => void }) {
+  const meta = NODE_META_MAP[node.type ?? ""];
+  const updateConfig = useEditor((s) => s.updateConfig);
+  const updateLabel = useEditor((s) => s.updateLabel);
+  const issues = useEditor((s) => s.issues.filter((i) => i.nodeId === node.id));
+  const runOutput = useEditor((s) => s.run.outputs[node.id]);
+  const runError = useEditor((s) => s.run.errors[node.id]);
+  const edges = useEditor((s) => s.edges);
+  const nodes = useEditor((s) => s.nodes);
+  const lastFocused = useRef<{ key: string; el: Insertable } | null>(null);
+
+  const config = node.data.config ?? {};
+  const set = (key: string, value: unknown) => updateConfig(node.id, { [key]: value });
+
+  // Upstream nodes (transitively) are valid {{nodes.X}} references.
+  const upstream = useMemo(() => {
+    const seen = new Set<string>();
+    const stack = [node.id];
+    while (stack.length) {
+      const id = stack.pop()!;
+      for (const e of edges) if (e.target === id && !seen.has(e.source)) {
+        seen.add(e.source);
+        stack.push(e.source);
+      }
+    }
+    seen.delete(node.id);
+    return nodes.filter((n) => seen.has(n.id));
+  }, [edges, nodes, node.id]);
+
+  if (!meta) return null;
+
+  const insert = (text: string) => {
+    const f = lastFocused.current;
+    if (!f) return navigator.clipboard?.writeText(text);
+    const { el, key } = f;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    const next = el.value.slice(0, start) + text + el.value.slice(end);
+    set(key, next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
+
+  const fields = [...meta.fields, ...(node.type !== "trigger" ? [CONTINUE_ON_ERROR_FIELD] : [])];
+
+  return (
+    <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface">
+      <div className="border-b border-border p-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: `${meta.color}22`, color: meta.color }}>
+            <NodeIcon name={meta.icon} size={15} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <input
+              value={node.data.label ?? ""}
+              placeholder={meta.label}
+              onChange={(e) => updateLabel(node.id, e.target.value)}
+              className="w-full rounded bg-transparent px-1 text-sm font-semibold outline-none focus:bg-surface-2"
+            />
+            <button
+              onClick={() => navigator.clipboard?.writeText(node.id)}
+              className="flex items-center gap-1 px-1 font-mono text-[10.5px] text-muted hover:text-fg"
+              title="Copy node id (for {{nodes.<id>}})"
+            >
+              {node.id} <Copy size={10} />
+            </button>
+          </div>
+          {node.type !== "trigger" && (
+            <Button size="sm" variant="ghost" onClick={() => onDelete(node.id)} aria-label="Delete node" title="Delete node">
+              <Trash2 size={14} />
+            </Button>
+          )}
+        </div>
+        <p className="mt-1.5 text-xs text-muted">{meta.description}</p>
+        {issues.map((i, idx) => (
+          <div key={idx} className={cn("mt-2 flex gap-1.5 rounded-md px-2 py-1.5 text-xs", i.level === "error" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning")}>
+            <AlertTriangle size={13} className="mt-px shrink-0" />
+            {i.message}
+          </div>
+        ))}
+      </div>
+
+      <div className="flex-1 space-y-3.5 overflow-y-auto p-3">
+        {node.type !== "trigger" && (
+          <div className="rounded-md border border-dashed border-border p-2">
+            <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted">
+              <Braces size={12} /> Insert variable (into the last focused field)
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {["{{prev}}", "{{prev.text}}", "{{input.text}}", "{{input}}", "{{run.sessionId}}"].map((v) => (
+                <VarChip key={v} onClick={() => insert(v)}>
+                  {v}
+                </VarChip>
+              ))}
+              {upstream.map((n) => (
+                <VarChip key={n.id} onClick={() => insert(`{{nodes.${n.id}${["llm", "agent", "template"].includes(n.type ?? "") ? ".text" : ""}}}`)}>
+                  {n.data.label || n.id}
+                </VarChip>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {fields
+          .filter((f) => isFieldVisible(f, config, meta))
+          .map((f) => {
+            if (f.kind === "provider") return null; // rendered together with model
+            if (f.kind === "model") {
+              return (
+                <ModelPicker
+                  key="model"
+                  allowDefault
+                  provider={String(config.provider ?? "")}
+                  model={String(config.model ?? "")}
+                  onChange={(p, m) => updateConfig(node.id, { provider: p, model: m })}
+                />
+              );
+            }
+            return (
+              <Field
+                key={f.key}
+                field={f}
+                value={config[f.key] ?? f.default}
+                onChange={(v) => set(f.key, v)}
+                onFocus={(el) => (lastFocused.current = { key: f.key, el })}
+                selfId={useEditor.getState().meta.id}
+              />
+            );
+          })}
+
+        {(runOutput !== undefined || runError) && (
+          <div>
+            <Label>Last run {runError ? "error" : "output"}</Label>
+            <pre className={cn("max-h-64 overflow-auto rounded-md bg-surface-2 p-2 font-mono text-[11px] whitespace-pre-wrap", runError && "text-danger")}>
+              {runError ?? JSON.stringify(runOutput, null, 2)}
+            </pre>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function VarChip({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()} // keep focus/selection in the field
+      onClick={onClick}
+      className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10.5px] text-accent hover:opacity-80"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; value: unknown; onChange: (v: unknown) => void; onFocus: (el: Insertable) => void; selfId: string }) {
+  const lookups = useEditor((s) => s.lookups);
+  const agentId = useEditor((s) => s.meta.agentId);
+  const label = <Label hint={field.required ? "required" : undefined}>{field.label}</Label>;
+  const help = field.help && <p className="mt-1 text-[11px] leading-snug text-muted">{field.help}</p>;
+  const focusProps = { onFocus: (e: React.FocusEvent<Insertable>) => onFocus(e.currentTarget) };
+
+  switch (field.kind) {
+    case "boolean":
+      return (
+        <div>
+          <Toggle checked={Boolean(value)} onChange={onChange} label={<span className="text-xs font-medium">{field.label}</span>} />
+          {help}
+        </div>
+      );
+    case "select":
+      return (
+        <div>
+          {label}
+          <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
+            {field.options?.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+          {help}
+        </div>
+      );
+    case "multiselect": {
+      const arr = Array.isArray(value) ? (value as string[]) : [];
+      return (
+        <div>
+          {label}
+          <div className="space-y-1 rounded-md border border-border p-2">
+            {field.options?.map((o) => (
+              <label key={o.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="accent-[var(--accent)]"
+                  checked={arr.includes(o.value)}
+                  onChange={(e) => onChange(e.target.checked ? [...arr, o.value] : arr.filter((x) => x !== o.value))}
+                />
+                {o.label}
+              </label>
+            ))}
+          </div>
+          {help}
+        </div>
+      );
+    }
+    case "number":
+      return (
+        <div>
+          {label}
+          <Input
+            type="number"
+            value={value === undefined || value === null ? "" : String(value)}
+            onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+          />
+          {help}
+        </div>
+      );
+    case "json":
+      return <JsonField field={field} value={value} onChange={onChange} label={label} help={help} />;
+    case "knowledgeBase":
+      return (
+        <div>
+          {label}
+          <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)}>
+            <option value="">Select…</option>
+            {lookups.knowledgeBases.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+              </option>
+            ))}
+          </Select>
+          {!lookups.knowledgeBases.length && <p className="mt-1 text-[11px] text-muted">No knowledge bases yet. Create one under Knowledge.</p>}
+          {help}
+        </div>
+      );
+    case "workflows": {
+      const arr = Array.isArray(value) ? (value as string[]) : [];
+      const options = lookups.workflows.filter((w) => w.id !== selfId);
+      return (
+        <div>
+          {label}
+          <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+            {options.length === 0 && <p className="text-xs text-muted">No other workflows.</p>}
+            {options.map((w) => (
+              <label key={w.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={arr.includes(w.id)} onChange={(e) => onChange(e.target.checked ? [...arr, w.id] : arr.filter((x) => x !== w.id))} />
+                <span className="truncate">{w.name}</span>
+                {w.agentId !== agentId && <Badge>other agent</Badge>}
+              </label>
+            ))}
+          </div>
+          {help}
+        </div>
+      );
+    }
+    case "textarea":
+    case "code":
+      return (
+        <div>
+          {label}
+          <Textarea
+            {...focusProps}
+            rows={field.rows ?? (field.kind === "code" ? 6 : 3)}
+            spellCheck={field.kind !== "code"}
+            className={cn(field.kind === "code" && "font-mono text-xs")}
+            placeholder={field.placeholder}
+            value={String(value ?? "")}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          {help}
+        </div>
+      );
+    default:
+      return (
+        <div>
+          {label}
+          <Input {...focusProps} placeholder={field.placeholder} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />
+          {help}
+        </div>
+      );
+  }
+}
+
+function JsonField({ value, onChange, label, help }: { field: FieldDef; value: unknown; onChange: (v: unknown) => void; label: React.ReactNode; help: React.ReactNode }) {
+  const [text, setText] = useState(() => (typeof value === "string" ? value : JSON.stringify(value ?? {}, null, 2)));
+  const [err, setErr] = useState("");
+  return (
+    <div>
+      {label}
+      <Textarea
+        rows={4}
+        className={cn("font-mono text-xs", err && "border-danger")}
+        value={text}
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value);
+          try {
+            onChange(e.target.value.trim() ? JSON.parse(e.target.value) : {});
+            setErr("");
+          } catch (x) {
+            setErr((x as Error).message);
+          }
+        }}
+      />
+      {err ? <p className="mt-1 text-[11px] text-danger">{err}</p> : help}
+    </div>
+  );
+}
+
+function WorkflowSettings() {
+  const meta = useEditor((s) => s.meta);
+  const setMeta = useEditor((s) => s.setMeta);
+  const issues = useEditor((s) => s.issues);
+  const select = useEditor((s) => s.select);
+  const trigger = useEditor((s) => s.nodes.find((n) => n.type === "trigger"));
+  const mode = String(trigger?.data.config.mode ?? "manual");
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const secret = String(trigger?.data.config.webhookSecret ?? "");
+
+  return (
+    <aside className="flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-border bg-surface p-3">
+      <div className="mb-3 text-sm font-semibold">Workflow settings</div>
+      <div className="space-y-3">
+        <div>
+          <Label>Name</Label>
+          <Input value={meta.name} onChange={(e) => setMeta({ name: e.target.value })} />
+        </div>
+        <div>
+          <Label hint="Shown when another agent calls this as a tool">Description</Label>
+          <Textarea rows={3} value={meta.description} onChange={(e) => setMeta({ description: e.target.value })} />
+        </div>
+        <Toggle checked={meta.enabled} onChange={(v) => setMeta({ enabled: v })} label={<span className="text-sm">Enabled (webhook & schedule)</span>} />
+        <div>
+          <Label hint="Max graph steps per run (bounds loops)">Recursion limit</Label>
+          <Input type="number" min={2} max={1000} value={meta.recursionLimit} onChange={(e) => setMeta({ recursionLimit: Number(e.target.value) || 50 })} />
+        </div>
+
+        {mode === "webhook" && (
+          <div className="rounded-md bg-surface-2 p-2.5 text-xs">
+            <div className="mb-1 font-medium">Webhook</div>
+            <code className="block font-mono text-[11px] break-all">
+              curl -X POST {origin}/api/hooks/{meta.id}?wait=true \<br />
+              &nbsp;&nbsp;-H &apos;content-type: application/json&apos;{secret ? " \\" : ""}
+              {secret && (
+                <>
+                  <br />
+                  &nbsp;&nbsp;-H &apos;x-webhook-secret: {secret}&apos;
+                </>
+              )}{" "}
+              \<br />
+              &nbsp;&nbsp;-d &apos;{"{"}&quot;text&quot;:&quot;hello&quot;{"}"}&apos;
+            </code>
+          </div>
+        )}
+        {mode === "cron" && (
+          <div className="rounded-md bg-surface-2 p-2.5 text-xs text-muted">
+            Runs on schedule <code className="font-mono text-fg">{String(trigger?.data.config.cron)}</code> while the server is running and the workflow is enabled.
+          </div>
+        )}
+
+        <div>
+          <Label>Problems</Label>
+          {issues.length === 0 ? (
+            <p className="text-xs text-success">No problems found.</p>
+          ) : (
+            <div className="space-y-1">
+              {issues.map((i, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => i.nodeId && select(i.nodeId)}
+                  className={cn("flex w-full gap-1.5 rounded-md px-2 py-1.5 text-left text-xs", i.level === "error" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning")}
+                >
+                  <AlertTriangle size={13} className="mt-px shrink-0" />
+                  {i.message}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <p className="text-[11px] leading-relaxed text-muted">
+          Tip: select a node to configure it. Connect outputs to inputs by dragging between handles. Backspace deletes the selection.
+        </p>
+      </div>
+    </aside>
+  );
+}

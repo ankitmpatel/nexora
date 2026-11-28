@@ -1,9 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Local single-user app backed by SQLite: every page reads live data, so we
+  // use plain dynamic rendering instead of Cache Components.
+  serverExternalPackages: [
+    "better-sqlite3",
+    "@langchain/langgraph-checkpoint-sqlite",
+    "quickjs-emscripten",
+    "node-cron",
+  ],
   turbopack: {
     rules: {
       "*.css": {

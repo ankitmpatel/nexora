@@ -1,0 +1,323 @@
+"use client";
+
+import "@xyflow/react/dist/style.css";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import Link from "next/link";
+import { nanoid } from "nanoid";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MarkerType,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  addEdge,
+  useReactFlow,
+  type Connection,
+  type Edge,
+  type OnEdgesChange,
+  type OnNodesChange,
+} from "@xyflow/react";
+import { AlertTriangle, ArrowLeft, Check, Loader2, Play, TerminalSquare } from "lucide-react";
+import { NODE_META_MAP, defaultConfig } from "@/engine/nodes/meta";
+import type { GraphIssue } from "@/engine/validate";
+import type { RunEvent, WorkflowGraph } from "@/engine/types";
+import { Badge, Button, api, cn } from "@/components/ui";
+import { FlowNode as FlowNodeComponent } from "./FlowNode";
+import { Palette, DRAG_MIME } from "./Palette";
+import { ConfigPanel } from "./ConfigPanel";
+import { RunPanel } from "./RunPanel";
+import { toGraph, useEditor, type FlowNode, type WorkflowMeta } from "./store";
+
+const nodeTypes = Object.fromEntries(Object.keys(NODE_META_MAP).map((t) => [t, FlowNodeComponent]));
+const defaultEdgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 } };
+
+export function WorkflowEditor(props: { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[] }) {
+  return (
+    <ReactFlowProvider>
+      <EditorInner {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function usePrefersDark() {
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setDark(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return dark;
+}
+
+function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssues }: { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[] }) {
+  const { screenToFlowPosition, getViewport } = useReactFlow();
+  const dark = usePrefersDark();
+  // Initialize the store before the first render (the page keys this component by workflow id).
+  useState(() => {
+    useEditor.getState().init(initialMeta, graph, initialIssues);
+    return true;
+  });
+  const [showRun, setShowRun] = useState(false);
+  const eventSource = useRef<EventSource | null>(null);
+
+  const nodes = useEditor((s) => s.nodes);
+  const edges = useEditor((s) => s.edges);
+  const meta = useEditor((s) => s.meta);
+  const dirty = useEditor((s) => s.dirty);
+  const saving = useEditor((s) => s.saving);
+  const saveError = useEditor((s) => s.saveError);
+  const issues = useEditor((s) => s.issues);
+  const runStatus = useEditor((s) => s.run.status);
+  const runningNodes = useEditor((s) => s.run.nodeStatus);
+  const { setNodes, setEdges, select, setSaveState, setLookups, resetRun, applyRunEvent } = useEditor.getState();
+
+  useEffect(() => {
+    api<{ knowledgeBases: { id: string; name: string }[]; workflows: { id: string; name: string; agentId: string }[] }>("/api/meta").then(setLookups).catch(() => {});
+    const es = eventSource;
+    return () => es.current?.close();
+  }, [setLookups]);
+
+  // ---- saving ----
+  const save = useCallback(async () => {
+    const s = useEditor.getState();
+    if (!s.meta.id) return;
+    setSaveState({ saving: true, dirty: false, saveError: undefined });
+    try {
+      const res = await api<{ issues: GraphIssue[] }>(`/api/workflows/${s.meta.id}`, {
+        method: "PUT",
+        json: { name: s.meta.name || "Untitled", description: s.meta.description, enabled: s.meta.enabled, recursionLimit: s.meta.recursionLimit, graph: toGraph(s.nodes, s.edges) },
+      });
+      setSaveState({ saving: false, issues: res.issues });
+    } catch (e) {
+      setSaveState({ saving: false, dirty: true, saveError: (e as Error).message });
+    }
+  }, [setSaveState]);
+
+  useEffect(() => {
+    if (!dirty || saving) return;
+    const t = setTimeout(save, 700);
+    return () => clearTimeout(t);
+  }, [dirty, saving, nodes, edges, meta, save]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+        e.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [save]);
+
+  // ---- graph editing ----
+  const onNodesChange: OnNodesChange<FlowNode> = useCallback(
+    (changes) => {
+      const meaningful = changes.toArray().some((c) => c.type !== "select" && c.type !== "dimensions" && !(c.type === "position" && c.dragging));
+      const removed = changes.getByType("remove").map((c) => c.id);
+      setNodes((ns) => changes.applyTo(ns), meaningful);
+      if (removed.length) {
+        setEdges((es) => es.filter((e) => !removed.includes(e.source) && !removed.includes(e.target)));
+        if (removed.includes(useEditor.getState().selectedId ?? "")) select(null);
+      }
+    },
+    [setNodes, setEdges, select],
+  );
+
+  const onEdgesChange: OnEdgesChange = useCallback(
+    (changes) => {
+      const meaningful = changes.toArray().some((c) => c.type !== "select");
+      setEdges((es) => changes.applyTo(es), meaningful);
+    },
+    [setEdges],
+  );
+
+  const onConnect = useCallback(
+    (c: Connection) => {
+      if (c.source === c.target) return;
+      setEdges((es) => {
+        if (es.some((e) => e.source === c.source && e.target === c.target && (e.sourceHandle ?? null) === (c.sourceHandle ?? null))) return es;
+        return addEdge({ ...c, id: `e_${nanoid(8)}` }, es);
+      });
+    },
+    [setEdges],
+  );
+
+  const addNode = useCallback(
+    (type: string, position?: { x: number; y: number }) => {
+      const id = `${type}_${nanoid(6)}`;
+      let pos = position;
+      if (!pos) {
+        const { x, y, zoom } = getViewport();
+        const el = document.querySelector(".react-flow");
+        const w = el?.clientWidth ?? 800;
+        const h = el?.clientHeight ?? 600;
+        pos = { x: (w / 2 - x) / zoom - 115 + Math.random() * 40, y: (h / 2 - y) / zoom - 40 + Math.random() * 40 };
+      }
+      setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { id, type, position: pos!, selected: true, data: { config: defaultConfig(type) } }]);
+      select(id);
+    },
+    [getViewport, setNodes, select],
+  );
+
+  const deleteNode = useCallback(
+    (id: string) => {
+      setNodes((ns) => ns.filter((n) => n.id !== id));
+      setEdges((es) => es.filter((e) => e.source !== id && e.target !== id));
+      select(null);
+    },
+    [setNodes, setEdges, select],
+  );
+
+  const onDrop = (e: DragEvent) => {
+    const type = e.dataTransfer.getData(DRAG_MIME);
+    if (!type) return;
+    e.preventDefault();
+    const p = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    addNode(type, { x: p.x - 115, y: p.y - 30 });
+  };
+
+  // ---- running ----
+  const listen = useCallback(
+    (runId: string) => {
+      eventSource.current?.close();
+      resetRun(runId);
+      const es = new EventSource(`/api/runs/${runId}/stream`);
+      eventSource.current = es;
+      es.onmessage = (m) => {
+        const ev = JSON.parse(m.data) as RunEvent;
+        applyRunEvent(ev);
+        if (ev.type === "run_finished") es.close();
+      };
+      es.onerror = () => {
+        if (useEditor.getState().run.status !== "running") es.close();
+      };
+    },
+    [resetRun, applyRunEvent],
+  );
+
+  const runWorkflow = useCallback(
+    async (input: unknown, sessionId: string) => {
+      setShowRun(true);
+      if (useEditor.getState().dirty) await save();
+      try {
+        const { runId } = await api<{ runId: string }>(`/api/workflows/${useEditor.getState().meta.id}/run`, { method: "POST", json: { input, sessionId } });
+        listen(runId);
+      } catch (e) {
+        resetRun();
+        const details = (e as { details?: { message: string }[] }).details;
+        applyRunEvent({ type: "run_finished", status: "failed", error: details?.map((d) => d.message).join("\n") || (e as Error).message, at: Date.now() });
+      }
+    },
+    [save, listen, resetRun, applyRunEvent],
+  );
+
+  const cancel = async () => {
+    const runId = useEditor.getState().run.runId;
+    if (runId) await api(`/api/runs/${runId}/cancel`, { method: "POST" });
+  };
+
+  const quickRun = () => {
+    setShowRun(true);
+    const trig = nodes.find((n) => n.type === "trigger");
+    void runWorkflow(trig?.data.config.sampleInput ?? {}, "default");
+  };
+
+  const styledEdges: Edge[] = edges.map((e) => {
+    const active = runningNodes[e.target] === "running" && runningNodes[e.source] === "succeeded";
+    const isCondition = e.sourceHandle === "true" || e.sourceHandle === "false";
+    return {
+      ...e,
+      animated: active,
+      label: isCondition ? e.sourceHandle : undefined,
+      labelStyle: { fontSize: 10, fill: "var(--text-muted)" },
+      labelBgStyle: { fill: "var(--surface)" },
+    };
+  });
+
+  const errorCount = issues.filter((i) => i.level === "error").length;
+  const hasTrigger = nodes.some((n) => n.type === "trigger");
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
+        <Link href={`/agents/${meta.agentId || initialMeta.agentId}`} className="flex items-center gap-1 text-xs text-muted hover:text-fg">
+          <ArrowLeft size={14} /> {agentName}
+        </Link>
+        <span className="text-border-strong">/</span>
+        <input
+          value={meta.name}
+          onChange={(e) => useEditor.getState().setMeta({ name: e.target.value })}
+          className="min-w-0 rounded bg-transparent px-1 text-sm font-semibold outline-none focus:bg-surface-2"
+          aria-label="Workflow name"
+        />
+        <span className="flex items-center gap-1 text-xs text-muted">
+          {saving ? (
+            <>
+              <Loader2 size={12} className="animate-spin" /> Saving
+            </>
+          ) : saveError ? (
+            <span className="text-danger">Save failed: {saveError}</span>
+          ) : dirty ? (
+            "Unsaved"
+          ) : (
+            <>
+              <Check size={12} /> Saved
+            </>
+          )}
+        </span>
+        {!meta.enabled && <Badge tone="warning">disabled</Badge>}
+        <div className="ml-auto flex items-center gap-2">
+          {issues.length > 0 && (
+            <button onClick={() => select(null)} className="flex items-center gap-1 text-xs">
+              <AlertTriangle size={13} className={errorCount ? "text-danger" : "text-warning"} />
+              <span className={errorCount ? "text-danger" : "text-warning"}>
+                {errorCount ? `${errorCount} error${errorCount > 1 ? "s" : ""}` : `${issues.length} warning${issues.length > 1 ? "s" : ""}`}
+              </span>
+            </button>
+          )}
+          <Button size="sm" variant={showRun ? "secondary" : "ghost"} onClick={() => setShowRun((v) => !v)}>
+            <TerminalSquare size={14} /> Console
+          </Button>
+          <Button size="sm" variant="primary" onClick={quickRun} disabled={runStatus === "running" || errorCount > 0}>
+            {runStatus === "running" ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Run
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <Palette onAdd={(t) => addNode(t)} hasTrigger={hasTrigger} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className={cn("relative min-h-0 flex-1", dark && "dark")} onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "move"))} onDrop={onDrop}>
+            <ReactFlow<FlowNode>
+                nodes={nodes}
+                edges={styledEdges}
+                nodeTypes={nodeTypes}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onNodeClick={(_, n) => select(n.id)}
+                onPaneClick={() => select(null)}
+                defaultEdgeOptions={defaultEdgeOptions}
+                deleteKeyCode={["Backspace", "Delete"]}
+                fitView
+                fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+                minZoom={0.2}
+                proOptions={{ hideAttribution: true }}
+              >
+                <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />
+                <Controls showInteractive={false} />
+                <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-md !border !border-border" />
+            </ReactFlow>
+          </div>
+          {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={listen} onClose={() => setShowRun(false)} />}
+        </div>
+        <ConfigPanel onDelete={deleteNode} />
+      </div>
+    </div>
+  );
+}

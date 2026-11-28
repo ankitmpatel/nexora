@@ -1,0 +1,162 @@
+"use client";
+
+import { create } from "zustand";
+import type { Edge, Node } from "@xyflow/react";
+import type { GraphIssue } from "@/engine/validate";
+import type { RunEvent, WorkflowGraph } from "@/engine/types";
+
+export interface FlowNodeData extends Record<string, unknown> {
+  label?: string;
+  config: Record<string, unknown>;
+}
+export type FlowNode = Node<FlowNodeData>;
+
+export type NodeRunStatus = "running" | "succeeded" | "failed";
+
+export interface LogEntry {
+  at: number;
+  kind: "info" | "node" | "tool" | "error" | "done";
+  nodeId?: string;
+  text: string;
+  detail?: unknown;
+}
+
+export interface RunView {
+  runId?: string;
+  status: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  nodeStatus: Record<string, NodeRunStatus>;
+  outputs: Record<string, unknown>;
+  errors: Record<string, string>;
+  tokens: Record<string, string>;
+  durations: Record<string, number>;
+  log: LogEntry[];
+  output?: unknown;
+  error?: string;
+}
+
+const emptyRun = (): RunView => ({ status: "idle", nodeStatus: {}, outputs: {}, errors: {}, tokens: {}, durations: {}, log: [] });
+
+export interface WorkflowMeta {
+  id: string;
+  agentId: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  recursionLimit: number;
+}
+
+interface EditorState {
+  meta: WorkflowMeta;
+  nodes: FlowNode[];
+  edges: Edge[];
+  selectedId: string | null;
+  dirty: boolean;
+  saving: boolean;
+  saveError?: string;
+  issues: GraphIssue[];
+  run: RunView;
+  lookups: { knowledgeBases: { id: string; name: string }[]; workflows: { id: string; name: string; agentId: string }[] };
+
+  init: (meta: WorkflowMeta, graph: WorkflowGraph, issues: GraphIssue[]) => void;
+  setNodes: (fn: (n: FlowNode[]) => FlowNode[], markDirty?: boolean) => void;
+  setEdges: (fn: (e: Edge[]) => Edge[], markDirty?: boolean) => void;
+  setMeta: (patch: Partial<WorkflowMeta>) => void;
+  select: (id: string | null) => void;
+  updateConfig: (id: string, patch: Record<string, unknown>) => void;
+  updateLabel: (id: string, label: string) => void;
+  setSaveState: (s: { saving?: boolean; dirty?: boolean; saveError?: string; issues?: GraphIssue[] }) => void;
+  setLookups: (l: EditorState["lookups"]) => void;
+  resetRun: (runId?: string) => void;
+  applyRunEvent: (e: RunEvent) => void;
+}
+
+export const useEditor = create<EditorState>((set) => ({
+  meta: { id: "", agentId: "", name: "", description: "", enabled: true, recursionLimit: 50 },
+  nodes: [],
+  edges: [],
+  selectedId: null,
+  dirty: false,
+  saving: false,
+  issues: [],
+  run: emptyRun(),
+  lookups: { knowledgeBases: [], workflows: [] },
+
+  init: (meta, graph, issues) =>
+    set({
+      meta,
+      nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position, data: { label: n.data.label, config: n.data.config } })),
+      edges: graph.edges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined })),
+      selectedId: null,
+      dirty: false,
+      issues,
+      run: emptyRun(),
+    }),
+  setNodes: (fn, markDirty = true) => set((s) => ({ nodes: fn(s.nodes), dirty: s.dirty || markDirty })),
+  setEdges: (fn, markDirty = true) => set((s) => ({ edges: fn(s.edges), dirty: s.dirty || markDirty })),
+  setMeta: (patch) => set((s) => ({ meta: { ...s.meta, ...patch }, dirty: true })),
+  select: (id) => set({ selectedId: id }),
+  updateConfig: (id, patch) =>
+    set((s) => ({
+      dirty: true,
+      nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, config: { ...n.data.config, ...patch } } } : n)),
+    })),
+  updateLabel: (id, label) =>
+    set((s) => ({ dirty: true, nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, label: label || undefined } } : n)) })),
+  setSaveState: (st) => set(st),
+  setLookups: (lookups) => set({ lookups }),
+  resetRun: (runId) => set({ run: { ...emptyRun(), runId, status: runId ? "running" : "idle" } }),
+  applyRunEvent: (e) =>
+    set((s) => {
+      const r: RunView = { ...s.run, log: [...s.run.log] };
+      switch (e.type) {
+        case "run_started":
+          r.status = "running";
+          r.log.push({ at: e.at, kind: "info", text: "Run started" });
+          break;
+        case "node_started":
+          r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
+          r.tokens = { ...r.tokens, [e.nodeId]: "" };
+          r.log.push({ at: e.at, kind: "node", nodeId: e.nodeId, text: "started" });
+          break;
+        case "node_finished":
+          r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "succeeded" };
+          r.outputs = { ...r.outputs, [e.nodeId]: e.output };
+          r.durations = { ...r.durations, [e.nodeId]: e.durationMs };
+          r.log.push({ at: e.at, kind: "node", nodeId: e.nodeId, text: `finished in ${e.durationMs < 1000 ? `${e.durationMs}ms` : `${(e.durationMs / 1000).toFixed(1)}s`}`, detail: e.output });
+          break;
+        case "node_failed":
+          r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "failed" };
+          r.errors = { ...r.errors, [e.nodeId]: e.error };
+          r.log.push({ at: e.at, kind: "error", nodeId: e.nodeId, text: e.error });
+          break;
+        case "token":
+          r.tokens = { ...r.tokens, [e.nodeId]: (r.tokens[e.nodeId] ?? "") + e.text };
+          break;
+        case "tool_started":
+          r.log.push({ at: e.at, kind: "tool", nodeId: e.nodeId, text: `→ ${e.tool}`, detail: e.input });
+          break;
+        case "tool_finished":
+          r.log.push({ at: e.at, kind: "tool", nodeId: e.nodeId, text: `← ${e.tool}`, detail: e.output });
+          break;
+        case "run_finished":
+          r.status = e.status;
+          r.output = e.output;
+          r.error = e.error;
+          r.log.push({ at: e.at, kind: e.status === "succeeded" ? "done" : "error", text: e.status === "succeeded" ? "Run succeeded" : `Run ${e.status}${e.error ? `: ${e.error}` : ""}` });
+          break;
+      }
+      return { run: r };
+    }),
+}));
+
+export function toGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
+  return {
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      type: n.type ?? "template",
+      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+      data: { ...(n.data.label ? { label: n.data.label } : {}), config: n.data.config },
+    })),
+    edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null })),
+  };
+}

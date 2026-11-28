@@ -1,0 +1,21 @@
+import { loadOr404 } from "@/lib/api";
+import { getAgent, getWorkflow } from "@/lib/repo";
+import { validateGraph } from "@/engine/validate";
+import { WorkflowEditor } from "@/components/editor/WorkflowEditor";
+
+export const dynamic = "force-dynamic";
+
+export default async function WorkflowPage({ params }: PageProps<"/workflows/[id]">) {
+  const { id } = await params;
+  const wf = await loadOr404(() => getWorkflow(id));
+  const agent = getAgent(wf.agentId);
+  return (
+    <WorkflowEditor
+      key={wf.id}
+      meta={{ id: wf.id, agentId: wf.agentId, name: wf.name, description: wf.description, enabled: wf.enabled, recursionLimit: wf.recursionLimit }}
+      agentName={agent.name}
+      graph={wf.graph}
+      issues={validateGraph(wf.graph)}
+    />
+  );
+}

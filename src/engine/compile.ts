@@ -1,0 +1,194 @@
+import { END, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
+import { nanoid } from "nanoid";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/db/client";
+import type { WorkflowGraph, WorkflowNode } from "./types";
+import { WorkflowState, type WorkflowStateType, type WorkflowStateUpdate } from "./state";
+import { getNodeDefinition } from "./registry";
+import { defaultConfig } from "./nodes/meta";
+import { resolveConfig, type TemplateScope } from "./template";
+import { reachableFrom, validateGraph } from "./validate";
+import type { NodeExecContext, NodeResult, RunContext } from "./context";
+
+/** LangGraph node names: avoid ':' and '|' (used in checkpoint namespaces) and state channel names. */
+export const lgName = (nodeId: string) => `n_${nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+export const NODE_TAG_PREFIX = "wf:";
+
+let seq = 0;
+
+export class GraphValidationError extends Error {
+  constructor(public issues: { message: string; nodeId?: string }[]) {
+    super(issues.map((i) => i.message).join("\n"));
+  }
+}
+
+function truncateForLog(v: unknown, max = 20000): unknown {
+  try {
+    const s = JSON.stringify(v);
+    if (s === undefined) return null;
+    return s.length > max ? { truncated: true, preview: s.slice(0, max) } : v;
+  } catch {
+    return String(v);
+  }
+}
+
+/** Pick the upstream node that most recently produced output: that is what fired this node. */
+function prevOutput(node: WorkflowNode, graph: WorkflowGraph, state: WorkflowStateType): unknown {
+  let best: string | undefined;
+  for (const e of graph.edges) {
+    if (e.target !== node.id || !(e.source in state.outputs)) continue;
+    if (!best || (state.outputSeq[e.source] ?? 0) > (state.outputSeq[best] ?? 0)) best = e.source;
+  }
+  return best ? state.outputs[best] : state.input;
+}
+
+function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
+  const def = getNodeDefinition(node.type);
+  const rawKeys = new Set(def.meta.fields.filter((f) => f.raw).map((f) => f.key));
+
+  return async (state: WorkflowStateType, config: LangGraphRunnableConfig): Promise<WorkflowStateUpdate> => {
+    const run = config.configurable?.wfRun as RunContext;
+    const scope: TemplateScope = {
+      input: state.input,
+      prev: prevOutput(node, graph, state),
+      nodes: state.outputs,
+      vars: state.vars,
+      run: { id: run.runId, sessionId: run.sessionId },
+    };
+    const rawConfig = { ...defaultConfig(node.type), ...(node.data?.config ?? {}) };
+    const stepId = nanoid();
+    const startedAt = Date.now();
+
+    let resolved: Record<string, unknown>;
+    let result: NodeResult;
+    const ctx: Omit<NodeExecContext, "lc"> = { run, node, graph, state, scope };
+    try {
+      resolved = resolveConfig(rawConfig, scope, rawKeys);
+    } catch (e) {
+      resolved = rawConfig;
+      void e;
+    }
+    db.insert(schema.runSteps)
+      .values({ id: stepId, runId: run.runId, nodeId: node.id, nodeType: node.type, status: "running", input: truncateForLog({ prev: scope.prev, config: resolved }), startedAt })
+      .run();
+    run.emit({ type: "node_started", nodeId: node.id, nodeType: node.type, stepId, input: truncateForLog({ prev: scope.prev }, 4000), at: startedAt });
+
+    try {
+      if (run.signal?.aborted) throw new Error("Run cancelled");
+      result = await def.execute(
+        {
+          ...ctx,
+          lc: {
+            callbacks: config.callbacks,
+            signal: run.signal,
+            tags: [`${NODE_TAG_PREFIX}${node.id}`],
+            metadata: { wf_node: node.id, wf_run: run.runId },
+          },
+        },
+        resolved,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (rawConfig.continueOnError && !run.signal?.aborted) {
+        result = { output: { error: message } };
+      } else {
+        db.update(schema.runSteps).set({ status: "failed", error: message, finishedAt: Date.now() }).where(eq(schema.runSteps.id, stepId)).run();
+        run.emit({ type: "node_failed", nodeId: node.id, stepId, error: message, at: Date.now() });
+        throw err instanceof Error ? Object.assign(err, { nodeId: node.id }) : new Error(message);
+      }
+    }
+
+    const finishedAt = Date.now();
+    db.update(schema.runSteps)
+      .set({
+        status: "succeeded",
+        output: truncateForLog(result.output),
+        inputTokens: result.usage?.inputTokens ?? null,
+        outputTokens: result.usage?.outputTokens ?? null,
+        finishedAt,
+      })
+      .where(eq(schema.runSteps.id, stepId))
+      .run();
+    run.emit({ type: "node_finished", nodeId: node.id, stepId, output: truncateForLog(result.output, 8000), at: finishedAt, durationMs: finishedAt - startedAt });
+
+    const update: WorkflowStateUpdate = {
+      outputs: { [node.id]: result.output },
+      outputSeq: { [node.id]: ++seq },
+      visits: { [node.id]: 1 },
+    };
+    if (result.route !== undefined) update.route = { [node.id]: result.route };
+    if (result.vars) update.vars = result.vars;
+    if (result.results) update.results = result.results;
+    return update;
+  };
+}
+
+/**
+ * Compile a canvas graph into a LangGraph StateGraph.
+ * - plain edges → addEdge (fan-out runs branches in parallel)
+ * - Condition nodes → addConditionalEdges on the chosen handle
+ * - Merge(all) → addEdge([sources], merge) so it waits for every branch
+ * - cycles are allowed, bounded by recursionLimit at invoke time
+ */
+export function compileWorkflow(graph: WorkflowGraph) {
+  const errors = validateGraph(graph).filter((i) => i.level === "error");
+  if (errors.length) throw new GraphValidationError(errors);
+
+  const trigger = graph.nodes.find((n) => n.type === "trigger")!;
+  const reach = reachableFrom(graph, trigger.id);
+  const nodes = graph.nodes.filter((n) => reach.has(n.id));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const edges = graph.edges.filter((e) => byId.has(e.source) && byId.has(e.target));
+
+  // StateGraph's generics track node names statically; our names are dynamic.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sg = new StateGraph(WorkflowState) as any;
+  for (const n of nodes) sg.addNode(lgName(n.id), makeNodeFn(n, graph));
+  sg.addEdge(START, lgName(trigger.id));
+
+  const isJoin = (id: string) => byId.get(id)?.type === "merge" && (byId.get(id)?.data?.config?.mode ?? "all") === "all";
+
+  for (const n of nodes) {
+    const meta = getNodeDefinition(n.type).meta;
+    const out = edges.filter((e) => e.source === n.id);
+
+    if (meta.outputs.length > 1) {
+      const byHandle = new Map<string, string[]>();
+      for (const h of meta.outputs) byHandle.set(h, []);
+      for (const e of out) byHandle.get(e.sourceHandle ?? meta.outputs[0])?.push(lgName(e.target));
+      const destinations = [...new Set(out.map((e) => lgName(e.target))), END];
+      sg.addConditionalEdges(
+        lgName(n.id),
+        (state: WorkflowStateType) => {
+          const targets = byHandle.get(state.route[n.id]) ?? [];
+          return targets.length ? targets : END;
+        },
+        destinations,
+      );
+      continue;
+    }
+
+    const plainTargets = [...new Set(out.filter((e) => !isJoin(e.target)).map((e) => e.target))];
+    for (const t of plainTargets) sg.addEdge(lgName(n.id), lgName(t));
+    if (out.length === 0) sg.addEdge(lgName(n.id), END);
+  }
+
+  for (const m of nodes.filter((n) => isJoin(n.id))) {
+    const sources = [...new Set(edges.filter((e) => e.target === m.id).map((e) => lgName(e.source)))];
+    if (sources.length) sg.addEdge(sources, lgName(m.id));
+  }
+
+  return sg.compile() as {
+    streamEvents: (input: unknown, config: Record<string, unknown>) => AsyncIterable<StreamEventLike>;
+    invoke: (input: unknown, config: Record<string, unknown>) => Promise<WorkflowStateType>;
+  };
+}
+
+export interface StreamEventLike {
+  event: string;
+  name: string;
+  run_id: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  data: { input?: unknown; output?: unknown; chunk?: unknown };
+}

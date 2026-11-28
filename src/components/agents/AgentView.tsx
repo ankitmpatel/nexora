@@ -1,0 +1,284 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Copy, MessageSquare, Plus, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
+import type { Agent, Session } from "@/db/schema";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { PageHeader } from "@/components/PageHeader";
+import { ModelPicker } from "@/components/ModelPicker";
+
+interface WorkflowRow {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  updatedAt: number;
+  lastRunStatus: string | null;
+  runCount: number;
+  nodeCount: number;
+  triggerMode: string;
+}
+
+const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock };
+
+export function AgentView({ agent, workflows, sessions }: { agent: Agent; workflows: WorkflowRow[]; sessions: Session[] }) {
+  const [tab, setTab] = useState<"workflows" | "sessions" | "settings">("workflows");
+  return (
+    <>
+      <PageHeader
+        back={<Link href="/" className="hover:text-fg">← Agents</Link>}
+        title={agent.name}
+        description={agent.description || undefined}
+        actions={<NewWorkflowButton agentId={agent.id} />}
+      />
+      <div className="mx-auto max-w-6xl px-6">
+        <div className="flex gap-4 border-b border-border">
+          {(["workflows", "sessions", "settings"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={cn("-mb-px border-b-2 py-2.5 text-sm font-medium capitalize", tab === t ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}
+            >
+              {t === "sessions" ? `Memory sessions (${sessions.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t}
+            </button>
+          ))}
+        </div>
+        <div className="py-6">
+          {tab === "workflows" && <WorkflowList agentId={agent.id} workflows={workflows} />}
+          {tab === "sessions" && <SessionList agentId={agent.id} sessions={sessions} />}
+          {tab === "settings" && <AgentSettings agent={agent} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function WorkflowList({ agentId, workflows }: { agentId: string; workflows: WorkflowRow[] }) {
+  const router = useRouter();
+  if (!workflows.length) return <EmptyState icon={<WorkflowIcon size={22} />} title="No workflows yet">Create a workflow to define what this agent does.</EmptyState>;
+  const duplicate = async (wf: WorkflowRow) => {
+    const copy = await api<{ id: string }>("/api/workflows", { method: "POST", json: { agentId, name: `${wf.name} (copy)`, description: wf.description, duplicateOf: wf.id } });
+    router.push(`/workflows/${copy.id}`);
+  };
+  return (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      {workflows.map((wf) => {
+        const TIcon = TRIGGER_ICON[wf.triggerMode] ?? Play;
+        return (
+          <Card key={wf.id} className="group flex flex-col p-4 transition-colors hover:border-accent/60">
+            <Link href={`/workflows/${wf.id}`} className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-medium group-hover:text-accent">{wf.name}</span>
+                {!wf.enabled && <Badge>disabled</Badge>}
+              </div>
+              <p className="mt-0.5 line-clamp-2 text-sm text-muted">{wf.description || "No description"}</p>
+            </Link>
+            <div className="mt-3 flex items-center gap-3 text-xs text-muted">
+              <span className="inline-flex items-center gap-1 capitalize">
+                <TIcon size={12} /> {wf.triggerMode}
+              </span>
+              <span>{wf.nodeCount} nodes</span>
+              <span className="inline-flex items-center gap-1">
+                <StatusDot status={wf.lastRunStatus} /> {wf.runCount} runs
+              </span>
+              <span className="ml-auto">{timeAgo(wf.updatedAt)}</span>
+              <button onClick={() => duplicate(wf)} className="rounded p-1 opacity-0 hover:bg-surface-2 group-hover:opacity-100" title="Duplicate">
+                <Copy size={13} />
+              </button>
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+function NewWorkflowButton({ agentId }: { agentId: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const create = async () => {
+    const wf = await api<{ id: string }>("/api/workflows", { method: "POST", json: { agentId, name, description } });
+    router.push(`/workflows/${wf.id}`);
+  };
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)}>
+        <Plus size={14} /> New workflow
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="New workflow"
+        footer={
+          <Button variant="primary" disabled={!name.trim()} onClick={create}>
+            Create & open editor
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          <div>
+            <Label>Name</Label>
+            <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Summarize inbound emails" />
+          </div>
+          <div>
+            <Label hint="Shown to agents that can call this workflow as a tool">Description</Label>
+            <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+function SessionList({ agentId, sessions }: { agentId: string; sessions: Session[] }) {
+  const router = useRouter();
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [data, setData] = useState<{ threads: { memoryKey: string; messages: { role: string; content: string }[] }[] } | null>(null);
+  const key = (s: Session) => s.id.slice(agentId.length + 1);
+
+  const open = async (k: string) => {
+    setViewing(k);
+    setData(null);
+    setData(await api(`/api/agents/${agentId}/sessions/${encodeURIComponent(k)}`));
+  };
+  const clear = async (k: string) => {
+    await api(`/api/agents/${agentId}/sessions/${encodeURIComponent(k)}`, { method: "DELETE" });
+    setViewing(null);
+    router.refresh();
+  };
+
+  if (!sessions.length)
+    return (
+      <EmptyState icon={<MessageSquare size={22} />} title="No sessions yet">
+        A session is created on each run (default: <code className="font-mono">default</code>). Nodes with conversation memory store their history per session.
+      </EmptyState>
+    );
+  return (
+    <>
+      <Card>
+        {sessions.map((s, i) => (
+          <div key={s.id} className={cn("flex items-center gap-3 px-4 py-2.5", i && "border-t border-border")}>
+            <MessageSquare size={14} className="text-muted" />
+            <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent">
+              {key(s)}
+            </button>
+            <span className="ml-auto text-xs text-muted">last used {timeAgo(s.lastUsedAt)}</span>
+            <Button size="sm" variant="ghost" onClick={() => open(key(s))}>
+              View memory
+            </Button>
+          </div>
+        ))}
+      </Card>
+      <Modal
+        open={viewing !== null}
+        onClose={() => setViewing(null)}
+        title={`Session: ${viewing}`}
+        wide
+        footer={
+          <Button variant="danger" onClick={() => viewing && clear(viewing)}>
+            <Trash2 size={14} /> Clear memory
+          </Button>
+        }
+      >
+        {!data ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : data.threads.length === 0 ? (
+          <p className="text-sm text-muted">No stored conversation memory in this session.</p>
+        ) : (
+          <div className="space-y-5">
+            {data.threads.map((t) => (
+              <div key={t.memoryKey}>
+                <div className="mb-2 text-xs font-medium text-muted">
+                  Memory key <code className="font-mono text-fg">{t.memoryKey}</code> · {t.messages.length} messages
+                </div>
+                <div className="space-y-2">
+                  {t.messages.map((m, i) => (
+                    <div key={i} className={cn("rounded-lg px-3 py-2 text-sm whitespace-pre-wrap", m.role === "human" ? "ml-10 bg-accent-soft" : "mr-10 bg-surface-2")}>
+                      <div className="mb-0.5 text-[10px] font-semibold tracking-wide text-muted uppercase">{m.role}</div>
+                      {m.content || <span className="text-muted">(empty)</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+function AgentSettings({ agent }: { agent: Agent }) {
+  const router = useRouter();
+  const [form, setForm] = useState({
+    name: agent.name,
+    description: agent.description,
+    defaultProvider: agent.defaultProvider,
+    defaultModel: agent.defaultModel,
+    systemPrompt: agent.systemPrompt,
+  });
+  const [saved, setSaved] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const save = async () => {
+    await api(`/api/agents/${agent.id}`, { method: "PATCH", json: form });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+    router.refresh();
+  };
+  const remove = async () => {
+    await api(`/api/agents/${agent.id}`, { method: "DELETE" });
+    router.push("/");
+  };
+  return (
+    <div className="max-w-2xl space-y-4">
+      <Card className="space-y-3 p-4">
+        <div>
+          <Label>Name</Label>
+          <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </div>
+        <div>
+          <Label>Description</Label>
+          <Textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        </div>
+        <div>
+          <div className="mb-1 text-xs text-muted">Default model, used by LLM/Agent nodes that don&apos;t pick one</div>
+          <ModelPicker provider={form.defaultProvider} model={form.defaultModel} onChange={(p, m) => setForm({ ...form, defaultProvider: p, defaultModel: m })} />
+        </div>
+        <div>
+          <Label hint="Used when a node has no system prompt">Default instructions</Label>
+          <Textarea rows={4} value={form.systemPrompt} onChange={(e) => setForm({ ...form, systemPrompt: e.target.value })} placeholder="You are a concise, friendly assistant for ACME Corp." />
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="primary" onClick={save}>
+            Save
+          </Button>
+          {saved && <span className="text-sm text-success">Saved</span>}
+        </div>
+      </Card>
+      <Card className="flex items-center justify-between p-4">
+        <div>
+          <div className="font-medium">Delete agent</div>
+          <div className="text-sm text-muted">Deletes its workflows, runs and sessions.</div>
+        </div>
+        {confirmDelete ? (
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={remove}>
+              Confirm delete
+            </Button>
+          </div>
+        ) : (
+          <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+            <Trash2 size={14} /> Delete
+          </Button>
+        )}
+      </Card>
+    </div>
+  );
+}
