@@ -27,6 +27,7 @@ export type RunEvent =
   | { type: "run_started"; runId: string; at: number }
   | { type: "node_started"; nodeId: string; nodeType: string; stepId: string; input: unknown; at: number }
   | { type: "node_finished"; nodeId: string; stepId: string; output: unknown; at: number; durationMs: number }
+  | { type: "node_warning"; nodeId: string; message: string; at: number }
   | { type: "node_failed"; nodeId: string; stepId: string; error: string; at: number }
   | { type: "token"; nodeId: string; text: string }
   | { type: "tool_started"; nodeId: string; tool: string; input: unknown; at: number }

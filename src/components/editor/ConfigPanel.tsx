@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Copy, Trash2, AlertTriangle, Braces } from "lucide-react";
+import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database } from "lucide-react";
 import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { ModelPicker } from "@/components/ModelPicker";
 import { Badge, Button, Input, Label, Select, Textarea, Toggle, cn } from "@/components/ui";
 import { useEditor, type FlowNode } from "./store";
+import { JsonTree } from "./JsonTree";
 
 type Insertable = HTMLInputElement | HTMLTextAreaElement;
 
@@ -21,9 +22,14 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
   const meta = NODE_META_MAP[node.type ?? ""];
   const updateConfig = useEditor((s) => s.updateConfig);
   const updateLabel = useEditor((s) => s.updateLabel);
-  const issues = useEditor((s) => s.issues.filter((i) => i.nodeId === node.id));
+  // Select the stable array and derive here: a selector returning a fresh array loops forever.
+  const allIssues = useEditor((s) => s.issues);
+  const issues = useMemo(() => allIssues.filter((i) => i.nodeId === node.id), [allIssues, node.id]);
   const runOutput = useEditor((s) => s.run.outputs[node.id]);
   const runError = useEditor((s) => s.run.errors[node.id]);
+  const runOutputs = useEditor((s) => s.run.outputs);
+  const runWarnings = useEditor((s) => s.run.warnings[node.id]);
+  const [copied, setCopied] = useState("");
   const edges = useEditor((s) => s.edges);
   const nodes = useEditor((s) => s.nodes);
   const lastFocused = useRef<{ key: string; el: Insertable } | null>(null);
@@ -43,14 +49,21 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
       }
     }
     seen.delete(node.id);
-    return nodes.filter((n) => seen.has(n.id));
+    const direct = new Set(edges.filter((e) => e.target === node.id).map((e) => e.source));
+    return nodes.filter((n) => seen.has(n.id)).sort((a, b) => Number(direct.has(b.id)) - Number(direct.has(a.id)));
   }, [edges, nodes, node.id]);
+  const directParents = useMemo(() => new Set(edges.filter((e) => e.target === node.id).map((e) => e.source)), [edges, node.id]);
 
   if (!meta) return null;
 
   const insert = (text: string) => {
     const f = lastFocused.current;
-    if (!f) return navigator.clipboard?.writeText(text);
+    if (!f || !document.body.contains(f.el)) {
+      void navigator.clipboard?.writeText(text);
+      setCopied(text);
+      setTimeout(() => setCopied(""), 1800);
+      return;
+    }
     const { el, key } = f;
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
@@ -93,6 +106,17 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
           )}
         </div>
         <p className="mt-1.5 text-xs text-muted">{meta.description}</p>
+        {meta.outputHint && (
+          <p className="mt-1 text-[11px] text-muted">
+            <span className="font-medium text-fg">Output:</span> <code className="font-mono">{meta.outputHint}</code>
+          </p>
+        )}
+        {runWarnings?.map((w, idx) => (
+          <div key={`w${idx}`} className="mt-2 flex gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning">
+            <AlertTriangle size={13} className="mt-px shrink-0" />
+            <span className="min-w-0 break-words">Last run: {w}</span>
+          </div>
+        ))}
         {issues.map((i, idx) => (
           <div key={idx} className={cn("mt-2 flex gap-1.5 rounded-md px-2 py-1.5 text-xs", i.level === "error" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning")}>
             <AlertTriangle size={13} className="mt-px shrink-0" />
@@ -103,22 +127,39 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
 
       <div className="flex-1 space-y-3.5 overflow-y-auto p-3">
         {node.type !== "trigger" && (
-          <div className="rounded-md border border-dashed border-border p-2">
-            <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted">
-              <Braces size={12} /> Insert variable (into the last focused field)
+          <div className="rounded-md border border-border">
+            <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5 text-[11px] font-medium">
+              <Database size={12} className="text-muted" /> Input data
+              <span className="font-normal text-muted">· click a field to insert it</span>
             </div>
-            <div className="flex flex-wrap gap-1">
-              {["{{prev}}", "{{prev.text}}", "{{input.text}}", "{{input}}", "{{run.sessionId}}"].map((v) => (
+            <div className="max-h-80 overflow-y-auto p-2 font-mono text-[11px]">
+              {upstream.filter((n) => runOutputs[n.id] !== undefined).length === 0 ? (
+                <p className="font-sans text-xs text-muted">No data yet. Click Run and every upstream node&apos;s output appears here.</p>
+              ) : (
+                upstream
+                  .filter((n) => runOutputs[n.id] !== undefined)
+                  .map((n) => (
+                    <UpstreamData
+                      key={n.id}
+                      title={n.data.label || NODE_META_MAP[n.type ?? ""]?.label || n.id}
+                      subtitle={directParents.has(n.id) ? `${n.id} · prev` : n.id}
+                      value={runOutputs[n.id]}
+                      path={n.type === "trigger" ? "input" : `nodes.${n.id}`}
+                      defaultOpen={directParents.has(n.id)}
+                      onPick={(p) => insert(`{{${p}}}`)}
+                    />
+                  ))
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1 border-t border-border px-2 py-1.5">
+              <Braces size={11} className="text-muted" />
+              {["{{prev}}", "{{input.text}}", "{{run.sessionId}}"].map((v) => (
                 <VarChip key={v} onClick={() => insert(v)}>
                   {v}
                 </VarChip>
               ))}
-              {upstream.map((n) => (
-                <VarChip key={n.id} onClick={() => insert(`{{nodes.${n.id}${["llm", "agent", "template"].includes(n.type ?? "") ? ".text" : ""}}}`)}>
-                  {n.data.label || n.id}
-                </VarChip>
-              ))}
             </div>
+            {copied && <div className="border-t border-border px-2 py-1 text-[11px] text-success">Copied {copied}. Click into a field first to insert directly.</div>}
           </div>
         )}
 
@@ -149,16 +190,40 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
             );
           })}
 
-        {(runOutput !== undefined || runError) && (
+        {runError && (
           <div>
-            <Label>Last run {runError ? "error" : "output"}</Label>
-            <pre className={cn("max-h-64 overflow-auto rounded-md bg-surface-2 p-2 font-mono text-[11px] whitespace-pre-wrap", runError && "text-danger")}>
-              {runError ?? JSON.stringify(runOutput, null, 2)}
-            </pre>
+            <Label>Last run error</Label>
+            <pre className="max-h-64 overflow-auto rounded-md bg-danger/10 p-2 font-mono text-[11px] whitespace-pre-wrap text-danger">{runError}</pre>
+          </div>
+        )}
+        {runOutput !== undefined && (
+          <div>
+            <Label hint="click a field to copy its reference">Last run output</Label>
+            <div className="max-h-72 overflow-auto rounded-md bg-surface-2 p-2 font-mono text-[11px]">
+              <JsonTree value={runOutput} path={node.type === "trigger" ? "input" : `nodes.${node.id}`} onPick={(p) => insert(`{{${p}}}`)} />
+            </div>
           </div>
         )}
       </div>
     </aside>
+  );
+}
+
+function UpstreamData({ title, subtitle, value, path, defaultOpen, onPick }: { title: string; subtitle: string; value: unknown; path: string; defaultOpen: boolean; onPick: (p: string) => void }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="mb-1.5 last:mb-0">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-1 font-sans text-xs">
+        <ChevronRight size={12} className={cn("text-muted transition-transform", open && "rotate-90")} />
+        <span className="font-medium">{title}</span>
+        <span className="truncate font-mono text-[10px] text-muted">{subtitle}</span>
+      </button>
+      {open && (
+        <div className="mt-0.5 ml-1">
+          <JsonTree value={value} path={path} onPick={onPick} defaultDepth={2} />
+        </div>
+      )}
+    </div>
   );
 }
 

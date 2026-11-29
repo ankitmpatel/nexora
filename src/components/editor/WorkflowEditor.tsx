@@ -13,6 +13,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   addEdge,
+  useNodesInitialized,
   useReactFlow,
   type Connection,
   type Edge,
@@ -54,7 +55,7 @@ function usePrefersDark() {
 }
 
 function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssues }: { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[] }) {
-  const { screenToFlowPosition, getViewport } = useReactFlow();
+  const { screenToFlowPosition, getViewport, fitView } = useReactFlow();
   const dark = usePrefersDark();
   // Initialize the store before the first render (the page keys this component by workflow id).
   useState(() => {
@@ -80,6 +81,15 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
     const es = eventSource;
     return () => es.current?.close();
   }, [setLookups]);
+
+  // Fit once nodes are measured and the side panels have laid out.
+  const nodesInitialized = useNodesInitialized();
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!nodesInitialized || fitted.current) return;
+    fitted.current = true;
+    requestAnimationFrame(() => void fitView({ padding: 48, maxZoom: 1 }));
+  }, [nodesInitialized, fitView]);
 
   // ---- saving ----
   const save = useCallback(async () => {
@@ -156,7 +166,11 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
         const el = document.querySelector(".react-flow");
         const w = el?.clientWidth ?? 800;
         const h = el?.clientHeight ?? 600;
-        pos = { x: (w / 2 - x) / zoom - 115 + Math.random() * 40, y: (h / 2 - y) / zoom - 40 + Math.random() * 40 };
+        pos = { x: (w / 2 - x) / zoom - 115, y: (h / 2 - y) / zoom - 40 };
+        // Step down until the new node doesn't overlap an existing one (nodes are ~230×90).
+        const existing = useEditor.getState().nodes;
+        const overlaps = (p: { x: number; y: number }) => existing.some((n) => Math.abs(n.position.x - p.x) < 250 && Math.abs(n.position.y - p.y) < 110);
+        for (let i = 0; i < 20 && overlaps(pos); i++) pos = { x: pos.x, y: pos.y + 120 };
       }
       setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { id, type, position: pos!, selected: true, data: { config: defaultConfig(type) } }]);
       select(id);
@@ -199,6 +213,19 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
     },
     [resetRun, applyRunEvent],
   );
+
+  // Load the most recent run on open so node outputs (Input data panel) are available without re-running.
+  useEffect(() => {
+    let cancelled = false;
+    api<{ id: string }[]>(`/api/workflows/${initialMeta.id}/runs`)
+      .then((runs) => {
+        if (!cancelled && runs[0] && !useEditor.getState().run.runId) listen(runs[0].id);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialMeta.id, listen]);
 
   const runWorkflow = useCallback(
     async (input: unknown, sessionId: string) => {
@@ -305,13 +332,13 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
                 defaultEdgeOptions={defaultEdgeOptions}
                 deleteKeyCode={["Backspace", "Delete"]}
                 fitView
-                fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+                fitViewOptions={{ padding: 48, maxZoom: 1 }}
                 minZoom={0.2}
                 proOptions={{ hideAttribution: true }}
               >
                 <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />
                 <Controls showInteractive={false} />
-                <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-md !border !border-border" />
+                <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-md !border !border-border" style={{ width: 150, height: 96 }} />
             </ReactFlow>
           </div>
           {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={listen} onClose={() => setShowRun(false)} />}

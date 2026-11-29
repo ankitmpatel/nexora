@@ -14,6 +14,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   const issue = useEditor((s) => s.issues.find((i) => i.nodeId === id));
   const tokens = useEditor((s) => (s.run.nodeStatus[id] === "running" ? s.run.tokens[id] : undefined));
   const duration = useEditor((s) => s.run.durations[id]);
+  const warningCount = useEditor((s) => s.run.warnings[id]?.length ?? 0);
   if (!meta) return <div className="rounded border border-danger bg-surface p-2 text-xs text-danger">Unknown node: {type}</div>;
 
   const summary = meta.summary?.(data.config ?? {}) ?? "";
@@ -42,7 +43,11 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         {status === "succeeded" && (
           <span className="flex items-center gap-1 text-[10px] text-muted">
             {duration !== undefined && (duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`)}
-            <CheckCircle2 size={13} className="text-success" />
+            {warningCount > 0 ? (
+              <AlertTriangle size={13} className="text-warning" aria-label="A reference resolved to nothing. Select the node for details." />
+            ) : (
+              <CheckCircle2 size={13} className="text-success" />
+            )}
           </span>
         )}
         {status === "failed" && <XCircle size={13} className="text-danger" />}

@@ -55,7 +55,8 @@ const MATH_NAMES = Object.getOwnPropertyNames(Math).filter((n) => IDENT.test(n))
 /** Evaluate a math expression (Math functions/constants available unqualified, e.g. sqrt(2)*PI). */
 export async function evalMath(expression: string): Promise<number> {
   const { result } = await runSandboxed(
-    `const { ${MATH_NAMES.join(", ")} } = Math;\nreturn (${expression});`,
+    // Models write `^` for powers; in JS it is bitwise XOR and silently gives wrong answers.
+    `const { ${MATH_NAMES.join(", ")} } = Math;\nreturn (${expression.replace(/\^/g, "**")});`,
     {},
     { timeoutMs: 500 },
   );

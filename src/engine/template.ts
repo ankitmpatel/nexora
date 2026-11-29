@@ -73,3 +73,16 @@ export function resolveConfig<T extends Record<string, unknown>>(config: T, scop
   };
   return Object.fromEntries(Object.entries(config).map(([k, v]) => [k, raw.has(k) ? v : walk(v)])) as T;
 }
+
+/** Placeholders in a config that resolve to undefined (typos, wrong paths like missing `.body`). */
+export function unresolvedRefs(config: Record<string, unknown>, scope: TemplateScope, raw: Set<string>): string[] {
+  const missing = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(PLACEHOLDER)) if (getPath(scope, m[1]) === undefined) missing.add(m[1]);
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  for (const [k, v] of Object.entries(config)) if (!raw.has(k)) walk(v);
+  return [...missing];
+}

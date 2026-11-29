@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ExternalLink, History, Play, Square, Wrench } from "lucide-react";
 import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, timeAgo } from "@/components/ui";
+import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { useEditor } from "./store";
 
 interface RunRow {
@@ -38,7 +39,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
 
   const label = (id?: string) => {
     const n = nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.id : id;
+    return n ? n.data.label || NODE_META_MAP[n.type ?? ""]?.label || n.id : id;
   };
 
   const start = () => {
@@ -118,7 +119,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
           <div ref={logRef} className="min-h-0 overflow-y-auto border-r border-border p-2 font-mono text-[11px]">
             {run.log.length === 0 && <p className="p-2 font-sans text-sm text-muted">Run the workflow to see live events.</p>}
             {run.log.map((l, i) => (
-              <div key={i} className={cn("flex gap-2 rounded px-1.5 py-0.5", l.kind === "error" && "text-danger", l.kind === "done" && "text-success")}>
+              <div key={i} className={cn("flex gap-2 rounded px-1.5 py-0.5", l.kind === "error" && "text-danger", l.kind === "warn" && "text-warning", l.kind === "done" && "text-success")}>
                 <span className="shrink-0 text-muted">{new Date(l.at).toLocaleTimeString([], { hour12: false })}</span>
                 {l.kind === "tool" && <Wrench size={11} className="mt-0.5 shrink-0 text-accent" />}
                 {l.nodeId && <span className="shrink-0 font-semibold">{label(l.nodeId)}</span>}

@@ -91,6 +91,20 @@ body {
   --xy-minimap-background-color-default: var(--surface);
   --xy-attribution-background-color-default: transparent;
 }
+/* Our "output" node type collides with React Flow's built-in output node styles (150px, border, padding). */
+.react-flow__node.react-flow__node-output,
+.react-flow__node.react-flow__node-output.selected,
+.react-flow__node.react-flow__node-output:hover {
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  color: inherit;
+  font-size: inherit;
+}
 .react-flow__handle {
   width: 10px;
   height: 10px;

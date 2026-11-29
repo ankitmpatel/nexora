@@ -15,7 +15,7 @@ export type NodeRunStatus = "running" | "succeeded" | "failed";
 
 export interface LogEntry {
   at: number;
-  kind: "info" | "node" | "tool" | "error" | "done";
+  kind: "info" | "node" | "tool" | "warn" | "error" | "done";
   nodeId?: string;
   text: string;
   detail?: unknown;
@@ -27,6 +27,7 @@ export interface RunView {
   nodeStatus: Record<string, NodeRunStatus>;
   outputs: Record<string, unknown>;
   errors: Record<string, string>;
+  warnings: Record<string, string[]>;
   tokens: Record<string, string>;
   durations: Record<string, number>;
   log: LogEntry[];
@@ -34,7 +35,7 @@ export interface RunView {
   error?: string;
 }
 
-const emptyRun = (): RunView => ({ status: "idle", nodeStatus: {}, outputs: {}, errors: {}, tokens: {}, durations: {}, log: [] });
+const emptyRun = (): RunView => ({ status: "idle", nodeStatus: {}, outputs: {}, errors: {}, warnings: {}, tokens: {}, durations: {}, log: [] });
 
 export interface WorkflowMeta {
   id: string;
@@ -116,6 +117,7 @@ export const useEditor = create<EditorState>((set) => ({
         case "node_started":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
           r.tokens = { ...r.tokens, [e.nodeId]: "" };
+          r.warnings = { ...r.warnings, [e.nodeId]: [] };
           r.log.push({ at: e.at, kind: "node", nodeId: e.nodeId, text: "started" });
           break;
         case "node_finished":
@@ -123,6 +125,10 @@ export const useEditor = create<EditorState>((set) => ({
           r.outputs = { ...r.outputs, [e.nodeId]: e.output };
           r.durations = { ...r.durations, [e.nodeId]: e.durationMs };
           r.log.push({ at: e.at, kind: "node", nodeId: e.nodeId, text: `finished in ${e.durationMs < 1000 ? `${e.durationMs}ms` : `${(e.durationMs / 1000).toFixed(1)}s`}`, detail: e.output });
+          break;
+        case "node_warning":
+          r.warnings = { ...r.warnings, [e.nodeId]: [...(r.warnings[e.nodeId] ?? []), e.message] };
+          r.log.push({ at: e.at, kind: "warn", nodeId: e.nodeId, text: e.message });
           break;
         case "node_failed":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "failed" };

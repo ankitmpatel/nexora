@@ -47,6 +47,8 @@ export interface NodeMeta {
   inputs: string[]; // target handles ([] for trigger)
   outputs: string[]; // source handles
   fields: FieldDef[];
+  /** Shape of this node's output, shown in the config panel. */
+  outputHint?: string;
   /** One-line summary shown on the canvas node. */
   summary?: (config: Record<string, unknown>) => string;
 }
@@ -81,6 +83,7 @@ const truncate = (s: unknown, n = 48) => {
 export const NODE_METAS: NodeMeta[] = [
   {
     type: "trigger",
+    outputHint: "The run input, e.g. { text } — reference it as {{input.text}}",
     label: "Trigger",
     category: "Core",
     description: "Start of the workflow: manual run, webhook, or cron schedule.",
@@ -109,6 +112,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "llm",
+    outputHint: "{ text } (plus { json } when Parse JSON output is on)",
     label: "LLM",
     category: "AI",
     description: "Single chat-model call with a prompt template.",
@@ -128,6 +132,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "agent",
+    outputHint: "{ text, steps: [{ tool, input, output }] }",
     label: "Agent",
     category: "AI",
     description: "Autonomous tool-using agent (LangChain createAgent / ReAct loop).",
@@ -150,6 +155,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "condition",
+    outputHint: "{ result: true|false } and routes to the matching branch",
     label: "Condition",
     category: "Logic",
     description: "Branch on a comparison, JS expression, or LLM yes/no judgement.",
@@ -199,6 +205,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "template",
+    outputHint: "{ text } (or the parsed JSON value)",
     label: "Template",
     category: "Core",
     description: "Build text (or JSON) from upstream values.",
@@ -214,6 +221,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "transform",
+    outputHint: "Whatever your code returns",
     label: "Code",
     category: "Core",
     description: "Transform data with sandboxed JavaScript (QuickJS).",
@@ -229,6 +237,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "set_variable",
+    outputHint: "{ <name>: value } — also available as {{vars.<name>}}",
     label: "Set variable",
     category: "Logic",
     description: "Store a value in vars for later nodes (useful in loops).",
@@ -246,6 +255,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "merge",
+    outputHint: "{ inputs: { <nodeId>: output }, items: [outputs] }",
     label: "Merge",
     category: "Logic",
     description: "Join parallel branches. 'Wait for all' runs once every input has arrived.",
@@ -269,6 +279,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "http_request",
+    outputHint: "{ status, ok, headers, body } — JSON responses are parsed into body, e.g. {{prev.body.field}}",
     label: "HTTP Request",
     category: "Integrations",
     description: "Call any HTTP API.",
@@ -294,6 +305,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "kb_retrieve",
+    outputHint: "{ text, chunks: [{ content, score, document }], query }",
     label: "Retrieve",
     category: "Memory & RAG",
     description: "Semantic search in a knowledge base (RAG).",
@@ -310,6 +322,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "memory_clear",
+    outputHint: "{ cleared }",
     label: "Clear memory",
     category: "Memory & RAG",
     description: "Reset conversation memory for the current session.",
@@ -322,6 +335,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "output",
+    outputHint: "Becomes the workflow result",
     label: "Output",
     category: "Core",
     description: "Return a value from the workflow.",

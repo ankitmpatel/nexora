@@ -205,3 +205,11 @@ describe("compiled workflows", () => {
     expect((r.output as { text: string }).text).toBe("child got hello");
   });
 });
+
+describe("calculator", () => {
+  it("treats ^ as exponent, not XOR", async () => {
+    const { evalMath } = await import("@/lib/sandbox");
+    expect(await evalMath("1000*(1+0.05)^10")).toBeCloseTo(1628.89, 2);
+    expect(await evalMath("sqrt(16) + PI - PI")).toBe(4);
+  });
+});

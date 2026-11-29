@@ -31,6 +31,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/st
           const { run, steps } = getRun(id);
           for (const s of steps) {
             send({ type: "node_started", nodeId: s.nodeId, nodeType: s.nodeType, stepId: s.id, input: null, at: s.startedAt });
+            for (const message of ((s.input as { warnings?: string[] } | null)?.warnings ?? [])) send({ type: "node_warning", nodeId: s.nodeId, message, at: s.startedAt });
             if (s.status === "succeeded") send({ type: "node_finished", nodeId: s.nodeId, stepId: s.id, output: s.output, at: s.finishedAt ?? s.startedAt, durationMs: (s.finishedAt ?? s.startedAt) - s.startedAt });
             if (s.status === "failed") send({ type: "node_failed", nodeId: s.nodeId, stepId: s.id, error: s.error ?? "", at: s.finishedAt ?? s.startedAt });
           }

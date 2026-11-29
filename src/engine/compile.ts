@@ -6,7 +6,7 @@ import type { WorkflowGraph, WorkflowNode } from "./types";
 import { WorkflowState, type WorkflowStateType, type WorkflowStateUpdate } from "./state";
 import { getNodeDefinition } from "./registry";
 import { defaultConfig } from "./nodes/meta";
-import { resolveConfig, type TemplateScope } from "./template";
+import { resolveConfig, unresolvedRefs, type TemplateScope } from "./template";
 import { reachableFrom, validateGraph } from "./validate";
 import type { NodeExecContext, NodeResult, RunContext } from "./context";
 
@@ -68,10 +68,12 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       resolved = rawConfig;
       void e;
     }
+    const warnings = unresolvedRefs(rawConfig, scope, rawKeys).map((ref) => `{{${ref}}} resolved to nothing. Check the path against the upstream node's output.`);
     db.insert(schema.runSteps)
-      .values({ id: stepId, runId: run.runId, nodeId: node.id, nodeType: node.type, status: "running", input: truncateForLog({ prev: scope.prev, config: resolved }), startedAt })
+      .values({ id: stepId, runId: run.runId, nodeId: node.id, nodeType: node.type, status: "running", input: truncateForLog({ prev: scope.prev, config: resolved, ...(warnings.length ? { warnings } : {}) }), startedAt })
       .run();
     run.emit({ type: "node_started", nodeId: node.id, nodeType: node.type, stepId, input: truncateForLog({ prev: scope.prev }, 4000), at: startedAt });
+    for (const message of warnings) run.emit({ type: "node_warning", nodeId: node.id, message, at: startedAt });
 
     try {
       if (run.signal?.aborted) throw new Error("Run cancelled");
