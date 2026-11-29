@@ -83,7 +83,7 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <span className="inline-flex items-center gap-1">
                 <StatusDot status={wf.lastRunStatus} /> {wf.runCount} runs
               </span>
-              <span className="ml-auto">{timeAgo(wf.updatedAt)}</span>
+              <span className="ml-auto" suppressHydrationWarning>{timeAgo(wf.updatedAt)}</span>
               <button onClick={() => duplicate(wf)} className="rounded p-1 opacity-0 hover:bg-surface-2 group-hover:opacity-100" title="Duplicate">
                 <Copy size={13} />
               </button>
@@ -166,7 +166,7 @@ function SessionList({ agentId, sessions }: { agentId: string; sessions: Session
             <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent">
               {key(s)}
             </button>
-            <span className="ml-auto text-xs text-muted">last used {timeAgo(s.lastUsedAt)}</span>
+            <span className="ml-auto text-xs text-muted" suppressHydrationWarning>last used {timeAgo(s.lastUsedAt)}</span>
             <Button size="sm" variant="ghost" onClick={() => open(key(s))}>
               View memory
             </Button>

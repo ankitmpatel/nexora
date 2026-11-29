@@ -246,7 +246,7 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
             <FileText size={14} className="text-muted" />
             <span className="min-w-0 flex-1 truncate">{d.name}</span>
             <span className="text-xs text-muted">{d.chunkCount} chunks</span>
-            <span className="text-xs text-muted">{timeAgo(d.createdAt)}</span>
+            <span className="text-xs text-muted" suppressHydrationWarning>{timeAgo(d.createdAt)}</span>
             <button onClick={() => removeDoc(d.id)} className="rounded p-1 text-muted hover:bg-surface-2 hover:text-danger" aria-label="Delete document">
               <Trash2 size={13} />
             </button>

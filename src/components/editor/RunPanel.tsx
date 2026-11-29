@@ -87,7 +87,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
               <span className="font-mono text-muted">{r.sessionId}</span>
               <span className="min-w-0 flex-1 truncate text-danger">{r.error}</span>
               <span className="text-muted">{duration(r.startedAt, r.finishedAt)}</span>
-              <span className="w-16 text-right text-muted">{timeAgo(r.startedAt)}</span>
+              <span className="w-16 text-right text-muted" suppressHydrationWarning>{timeAgo(r.startedAt)}</span>
             </button>
           ))}
         </div>
