@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, BookOpen, Settings, Workflow } from "lucide-react";
+import { Bot, BookOpen, Plug, Settings, Workflow } from "lucide-react";
 import { cn } from "./ui";
 
 const ITEMS = [
   { href: "/", label: "Agents", icon: Bot, match: (p: string) => p === "/" || p.startsWith("/agents") || p.startsWith("/workflows") || p.startsWith("/runs") },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen, match: (p: string) => p.startsWith("/knowledge") },
+  { href: "/mcp", label: "MCP", icon: Plug, match: (p: string) => p.startsWith("/mcp") },
   { href: "/settings", label: "Settings", icon: Settings, match: (p: string) => p.startsWith("/settings") },
 ];
 

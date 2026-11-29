@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
     "@langchain/langgraph-checkpoint-sqlite",
     "quickjs-emscripten",
     "node-cron",
+    "@langchain/mcp-adapters",
+    "@modelcontextprotocol/client",
   ],
   turbopack: {
     rules: {

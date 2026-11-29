@@ -17,7 +17,8 @@ export type FieldKind =
   | "provider"
   | "model"
   | "knowledgeBase"
-  | "workflows";
+  | "workflows"
+  | "mcpServers";
 
 export interface FieldDef {
   key: string;
@@ -148,10 +149,15 @@ export const NODE_METAS: NodeMeta[] = [
       { key: "kbId", label: "Knowledge base", kind: "knowledgeBase", showIf: { key: "tools", values: ["kb_search"] } },
       { key: "workflowIds", label: "Callable workflows", kind: "workflows", default: [], showIf: { key: "tools", values: ["call_workflow"] }, help: "Each becomes a tool; its description is shown to the model." },
       { key: "httpAllowlist", label: "HTTP allowed hosts", kind: "text", default: "", showIf: { key: "tools", values: ["http_request"] }, help: "Comma-separated hostnames. Empty = any.", raw: true },
+      { key: "mcpServerIds", label: "MCP servers", kind: "mcpServers", default: [], help: "Every tool on the selected servers is available to the agent, named <server>_<tool>." },
+      { key: "mcpTools", label: "Only these MCP tools", kind: "text", default: "", raw: true, help: "Optional, comma-separated, e.g. github_create_issue. Empty = all tools from the selected servers." },
       { key: "maxIterations", label: "Max iterations", kind: "number", default: 10 },
       ...memoryFields,
     ],
-    summary: (c) => `${(c.tools as string[] | undefined)?.length ?? 0} tools · ${truncate(c.prompt, 32)}`,
+    summary: (c) => {
+      const mcp = (c.mcpServerIds as string[] | undefined)?.length ?? 0;
+      return `${(c.tools as string[] | undefined)?.length ?? 0} tools${mcp ? ` + ${mcp} MCP` : ""} · ${truncate(c.prompt, 28)}`;
+    },
   },
   {
     type: "condition",

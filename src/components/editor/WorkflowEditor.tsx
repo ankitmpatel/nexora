@@ -29,7 +29,7 @@ import { FlowNode as FlowNodeComponent } from "./FlowNode";
 import { Palette, DRAG_MIME } from "./Palette";
 import { ConfigPanel } from "./ConfigPanel";
 import { RunPanel } from "./RunPanel";
-import { toGraph, useEditor, type FlowNode, type WorkflowMeta } from "./store";
+import { toGraph, useEditor, type FlowNode, type Lookups, type WorkflowMeta } from "./store";
 
 const nodeTypes = Object.fromEntries(Object.keys(NODE_META_MAP).map((t) => [t, FlowNodeComponent]));
 const defaultEdgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 } };
@@ -77,7 +77,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
   const { setNodes, setEdges, select, setSaveState, setLookups, resetRun, applyRunEvent } = useEditor.getState();
 
   useEffect(() => {
-    api<{ knowledgeBases: { id: string; name: string }[]; workflows: { id: string; name: string; agentId: string }[] }>("/api/meta").then(setLookups).catch(() => {});
+    api<Lookups>("/api/meta").then(setLookups).catch(() => {});
     const es = eventSource;
     return () => es.current?.close();
   }, [setLookups]);

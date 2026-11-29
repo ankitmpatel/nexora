@@ -7,6 +7,7 @@ import { getCheckpointer, memoryThreadId } from "@/lib/llm/checkpointer";
 import type { ProviderId } from "../types";
 import type { NodeExecContext, NodeExecutor } from "../context";
 import { stringify } from "../template";
+import { mcpToolsFor } from "@/lib/mcp";
 import { buildTools } from "../tools";
 
 export function messageText(m: BaseMessage | undefined): string {
@@ -116,6 +117,15 @@ export const agentNode: NodeExecutor = async (ctx, c) => {
     httpAllowlist: c.httpAllowlist as string | undefined,
     run: ctx.run,
   });
+  const mcpTools = await mcpToolsFor(
+    (c.mcpServerIds as string[] | undefined) ?? [],
+    String(c.mcpTools ?? "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean),
+  );
+  const taken = new Set(tools.map((t) => t.name));
+  for (const t of mcpTools) if (!taken.has(t.name)) tools.push(t);
   const prompt = stringify(c.prompt);
   if (!prompt.trim()) throw new Error("Task is empty");
   const maxIterations = Math.max(1, Number(c.maxIterations) || 10);

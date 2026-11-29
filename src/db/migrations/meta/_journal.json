@@ -8,6 +8,20 @@
       "when": 1795876241945,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795943452471,
+      "tag": "0001_mcp_servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795944780759,
+      "tag": "0002_mcp_oauth",
+      "breakpoints": true
     }
   ]
 }

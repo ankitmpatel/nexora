@@ -46,6 +46,12 @@ export interface WorkflowMeta {
   recursionLimit: number;
 }
 
+export interface Lookups {
+  knowledgeBases: { id: string; name: string }[];
+  workflows: { id: string; name: string; agentId: string }[];
+  mcpServers: { id: string; name: string; enabled: boolean; tools: string[]; lastError: string | null }[];
+}
+
 interface EditorState {
   meta: WorkflowMeta;
   nodes: FlowNode[];
@@ -56,7 +62,7 @@ interface EditorState {
   saveError?: string;
   issues: GraphIssue[];
   run: RunView;
-  lookups: { knowledgeBases: { id: string; name: string }[]; workflows: { id: string; name: string; agentId: string }[] };
+  lookups: Lookups;
 
   init: (meta: WorkflowMeta, graph: WorkflowGraph, issues: GraphIssue[]) => void;
   setNodes: (fn: (n: FlowNode[]) => FlowNode[], markDirty?: boolean) => void;
@@ -80,7 +86,7 @@ export const useEditor = create<EditorState>((set) => ({
   saving: false,
   issues: [],
   run: emptyRun(),
-  lookups: { knowledgeBases: [], workflows: [] },
+  lookups: { knowledgeBases: [], workflows: [], mcpServers: [] },
 
   init: (meta, graph, issues) =>
     set({

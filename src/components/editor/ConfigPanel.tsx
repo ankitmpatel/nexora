@@ -341,6 +341,44 @@ function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; v
         </div>
       );
     }
+    case "mcpServers": {
+      const arr = Array.isArray(value) ? (value as string[]) : [];
+      const stale = arr.filter((id) => !lookups.mcpServers.some((m) => m.id === id));
+      return (
+        <div>
+          {label}
+          <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-border p-2">
+            {lookups.mcpServers.length === 0 && (
+              <p className="text-xs text-muted">
+                No MCP servers yet.{" "}
+                <a href="/mcp" target="_blank" className="text-accent hover:underline">
+                  Add one
+                </a>
+              </p>
+            )}
+            {lookups.mcpServers.map((m) => (
+              <label key={m.id} className="flex cursor-pointer items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={arr.includes(m.id)} onChange={(e) => onChange(e.target.checked ? [...arr, m.id] : arr.filter((x) => x !== m.id))} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate font-mono text-xs">{m.name}</span>
+                    {!m.enabled && <Badge>disabled</Badge>}
+                    {m.lastError && <Badge tone="danger">error</Badge>}
+                  </span>
+                  {m.tools.length > 0 && <span className="block truncate text-[11px] text-muted" title={m.tools.join(", ")}>{m.tools.join(", ")}</span>}
+                </span>
+              </label>
+            ))}
+            {stale.length > 0 && (
+              <button type="button" className="text-xs text-danger hover:underline" onClick={() => onChange(arr.filter((id) => !stale.includes(id)))}>
+                Remove {stale.length} deleted server{stale.length > 1 ? "s" : ""}
+              </button>
+            )}
+          </div>
+          {help}
+        </div>
+      );
+    }
     case "textarea":
     case "code":
       return (

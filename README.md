@@ -43,6 +43,17 @@ Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph 
 - LLM and Agent nodes with **Conversation memory** turned on store their messages in the LangGraph `SqliteSaver`. Each thread is keyed `agentId:sessionId:memoryKey`, and nodes that share a memory key share history. You can view and clear sessions on the agent's page.
 - **Knowledge bases**: documents are split with `RecursiveCharacterTextSplitter`, embedded, and stored in SQLite. Embeddings come from the built-in `lexical-v1` embedder (no API key or download; keyword matching that tolerates plurals and typos), from any OpenAI-compatible API, or from Ollama. Anthropic and Groq have no embeddings API. OpenAI-compatible embeddings can use their own key and base URL (Settings → Embeddings), so chat can run on Groq while embeddings go elsewhere. Each knowledge base can switch provider later, and its chunks are re-embedded. Search runs through `SqliteVectorStore`, a LangChain `VectorStore` that does brute-force cosine similarity.
 
+## MCP tools
+
+Add Model Context Protocol servers on the **MCP** page, either by command (stdio, e.g. `npx -y @modelcontextprotocol/server-filesystem ~/notes`) or by URL (Streamable HTTP, falling back to SSE). You can also paste the `mcpServers` JSON from Claude Desktop, Claude Code, or Cursor. Then tick the server in an Agent node's **MCP servers** field. Each of its tools becomes available as `<server>_<tool>`, and the optional **Only these MCP tools** field narrows the list.
+
+- Connections are made through `@langchain/mcp-adapters` and reused across runs, so stdio servers stay running. Editing a server reconnects it.
+- stdio servers run as your user, with `PATH`/`HOME` plus the env vars you set. Only add servers you trust.
+- Env var and header values are stored in `data/app.db` and are never sent back to the browser.
+- **OAuth** (HTTP servers): choose Authentication → OAuth, then click **Connect** on the card to sign in in a popup. Endpoints are discovered per the MCP authorization spec (protected resource metadata → authorization server metadata), with PKCE, the `resource` parameter, refresh tokens, and dynamic client registration when the server supports it and no client ID is entered. Register `http://localhost:3000/api/mcp/oauth/callback` as the redirect URI. Tokens stay in `data/app.db`.
+- **Gmail (Google's official server)**: click **Add Gmail (Google)**. It uses `https://gmailmcp.googleapis.com/mcp/v1self`, the endpoint for hosts that can't show approval prompts (no send/reply/forward). Create a *Web application* OAuth client in Google Auth Platform with "Use this client for an AI-powered agent" ticked, enable the Gmail API and Gmail MCP API, and pick only the scopes the agent needs.
+- `tests/fixtures/mcp-server.mjs` is a tiny stdio server (add, echo, whoami) for trying things out: `node /absolute/path/to/tests/fixtures/mcp-server.mjs`.
+
 ## Architecture
 
 ```

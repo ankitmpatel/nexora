@@ -138,6 +138,42 @@ export const kbChunks = sqliteTable(
   (t) => [index("kb_chunks_kb_idx").on(t.kbId)],
 );
 
+/** OAuth settings and state for an HTTP MCP server. Secrets and tokens never leave the server. */
+export interface McpOAuth {
+  clientId: string;
+  clientSecret?: string;
+  scopes: string;
+  /** Optional overrides; otherwise discovered from the server (RFC 9728 → RFC 8414 / OIDC). */
+  authorizationUrl?: string;
+  tokenUrl?: string;
+  /** Client registered dynamically (RFC 7591) rather than entered by the user. */
+  registered?: boolean;
+  tokens?: { accessToken: string; refreshToken?: string; expiresAt?: number; scope?: string };
+  pending?: { state: string; codeVerifier: string; redirectUri: string; tokenUrl: string; resource: string; createdAt: number };
+}
+
+/** MCP servers whose tools Agent nodes can use. `name` is the tool-name prefix, so it is unique. */
+export const mcpServers = sqliteTable("mcp_servers", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  transport: text("transport", { enum: ["stdio", "http"] }).notNull(),
+  command: text("command").notNull().default(""),
+  args: text("args_json", { mode: "json" }).$type<string[]>().notNull().default([]),
+  env: text("env_json", { mode: "json" }).$type<Record<string, string>>().notNull().default({}),
+  cwd: text("cwd").notNull().default(""),
+  url: text("url").notNull().default(""),
+  headers: text("headers_json", { mode: "json" }).$type<Record<string, string>>().notNull().default({}),
+  auth: text("auth", { enum: ["none", "oauth"] }).notNull().default("none"),
+  oauth: text("oauth_json", { mode: "json" }).$type<McpOAuth>(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /** Tools found on the last successful connection; lets the editor list them without connecting. */
+  tools: text("tools_json", { mode: "json" }).$type<{ name: string; description: string }[]>(),
+  lastError: text("last_error"),
+  checkedAt: integer("checked_at"),
+  createdAt: integer("created_at").notNull().$defaultFn(now),
+  updatedAt: integer("updated_at").notNull().$defaultFn(now),
+});
+
 export type Agent = typeof agents.$inferSelect;
 export type Workflow = typeof workflows.$inferSelect;
 export type Run = typeof runs.$inferSelect;
@@ -145,3 +181,4 @@ export type RunStep = typeof runSteps.$inferSelect;
 export type KnowledgeBase = typeof knowledgeBases.$inferSelect;
 export type KbDocument = typeof kbDocuments.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
+export type McpServer = typeof mcpServers.$inferSelect;
