@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Copy, MessageSquare, Plus, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
+import { Copy, GraduationCap, MessageSquare, Plus, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
 import type { Agent, Session } from "@/db/schema";
 import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
 import { PageHeader } from "@/components/PageHeader";
@@ -31,7 +31,12 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
         back={<Link href="/" className="hover:text-fg">← Agents</Link>}
         title={agent.name}
         description={agent.description || undefined}
-        actions={<NewWorkflowButton agentId={agent.id} />}
+        actions={
+          <div className="flex gap-2">
+            <TourButton agentId={agent.id} />
+            <NewWorkflowButton agentId={agent.id} />
+          </div>
+        }
       />
       <div className="mx-auto max-w-6xl px-6">
         <div className="flex gap-4 border-b border-border">
@@ -92,6 +97,27 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
         );
       })}
     </div>
+  );
+}
+
+/** Adds the "Support triage — guided tour" example: a workflow using nearly every node type, with notes. */
+function TourButton({ agentId }: { agentId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    try {
+      const { workflowId } = await api<{ workflowId: string }>(`/api/agents/${agentId}/examples`, { method: "POST", json: { example: "support-tour" } });
+      router.push(`/workflows/${workflowId}`);
+    } catch (e) {
+      alert((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Button onClick={add} disabled={busy} title="Adds a support-desk workflow that uses almost every node type, with notes on each node">
+      <GraduationCap size={14} /> {busy ? "Adding…" : "Add guided tour"}
+    </Button>
   );
 }
 

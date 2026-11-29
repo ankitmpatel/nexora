@@ -16,6 +16,8 @@ npm test           # engine tests (vitest, mocked models)
 
 On first boot the app seeds a **Starter Agent** with four example workflows: Support triage (LLM condition), Research assistant (tool agent), Chat with memory, and Draft → critique loop (cycles). Add an API key in Settings, open a workflow, and click **Run**.
 
+To learn how the pieces fit together, open an agent and click **Add guided tour**. It adds *Support triage — guided tour*, a support desk that uses 12 node types (Set variable, Code, LLM with JSON output, HTTP, Retrieve, Merge all/any, Condition in all three modes, Agent with tools and a sub-workflow, Clear memory, Template, Output), the *Acme Support Handbook* knowledge base (built-in embeddings), and a *Notify on-call* workflow the agent calls as a tool. Every node has **Notes** explaining its role and the `{{paths}}` it reads, and the trigger lists sample inputs for each route.
+
 Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph conversation memory). Set `DATA_DIR` to put it somewhere else.
 
 ## Node types
