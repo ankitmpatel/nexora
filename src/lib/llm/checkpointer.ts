@@ -9,7 +9,11 @@ const g = globalThis as unknown as { __checkpointer?: SqliteSaver };
 export function getCheckpointer(): SqliteSaver {
   if (!g.__checkpointer) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    g.__checkpointer = SqliteSaver.fromConnString(path.join(DATA_DIR, "checkpoints.db"));
+    const saver = SqliteSaver.fromConnString(path.join(DATA_DIR, "checkpoints.db"));
+    // Tables are otherwise created lazily on first read/write, but deleteThread() and our direct
+    // queries (listThreads) skip that and fail with "no such table" on a fresh database.
+    (saver as unknown as { setup: () => void }).setup();
+    g.__checkpointer = saver;
   }
   return g.__checkpointer;
 }
