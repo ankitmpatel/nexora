@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, StickyNote, XCircle } from "lucide-react";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { cn } from "@/components/ui";
@@ -18,6 +18,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   if (!meta) return <div className="rounded border border-danger bg-surface p-2 text-xs text-danger">Unknown node: {type}</div>;
 
   const summary = meta.summary?.(data.config ?? {}) ?? "";
+  const notes = String(data.config?.notes ?? "").trim();
   const multiOut = meta.outputs.length > 1;
 
   return (
@@ -39,6 +40,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
           <NodeIcon name={meta.icon} size={12} />
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">{data.label || meta.label}</span>
+        {notes && <StickyNote size={12} className="shrink-0 text-accent" aria-label="Has notes" />}
         {status === "running" && <Loader2 size={13} className="animate-spin text-accent" />}
         {status === "succeeded" && (
           <span className="flex items-center gap-1 text-[10px] text-muted">
@@ -58,6 +60,11 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         <div className="truncate font-mono text-[10.5px] text-muted" title={summary}>
           {summary || meta.description}
         </div>
+        {notes && (
+          <div className="mt-1 line-clamp-2 text-[10.5px] leading-snug text-fg/70" title={notes}>
+            {notes}
+          </div>
+        )}
         {tokens ? <div className="mt-1 line-clamp-3 text-[11px] leading-snug text-fg/80">{tokens}</div> : null}
         {multiOut && (
           <div className="mt-1.5 flex flex-col items-end gap-2.5 pb-0.5">

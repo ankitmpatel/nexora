@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database } from "lucide-react";
-import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
+import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database, StickyNote } from "lucide-react";
+import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, NOTES_FIELD, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { ModelPicker } from "@/components/ModelPicker";
 import { Badge, Button, Input, Label, Select, Textarea, Toggle, cn } from "@/components/ui";
@@ -75,7 +75,8 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
     });
   };
 
-  const fields = [...meta.fields, ...(node.type !== "trigger" ? [CONTINUE_ON_ERROR_FIELD] : [])];
+  const fields = [...meta.fields, ...(node.type !== "trigger" ? [CONTINUE_ON_ERROR_FIELD] : []), NOTES_FIELD];
+  const notes = String(node.data.config.notes ?? "").trim();
 
   return (
     <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface">
@@ -106,6 +107,12 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
           )}
         </div>
         <p className="mt-1.5 text-xs text-muted">{meta.description}</p>
+        {notes && (
+          <div className="mt-2 flex gap-1.5 rounded-md border border-accent/30 bg-accent-soft/40 px-2 py-1.5 text-xs leading-relaxed">
+            <StickyNote size={13} className="mt-0.5 shrink-0 text-accent" />
+            <span className="min-w-0 whitespace-pre-wrap break-words">{notes}</span>
+          </div>
+        )}
         {meta.outputHint && (
           <p className="mt-1 text-[11px] text-muted">
             <span className="font-medium text-fg">Output:</span> <code className="font-mono">{meta.outputHint}</code>

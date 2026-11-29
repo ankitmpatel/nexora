@@ -44,7 +44,8 @@ function prevOutput(node: WorkflowNode, graph: WorkflowGraph, state: WorkflowSta
 
 function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
   const def = getNodeDefinition(node.type);
-  const rawKeys = new Set(def.meta.fields.filter((f) => f.raw).map((f) => f.key));
+  // Notes are documentation: never template-resolve them (they often contain example {{paths}}).
+  const rawKeys = new Set([...def.meta.fields.filter((f) => f.raw).map((f) => f.key), "notes"]);
 
   return async (state: WorkflowStateType, config: LangGraphRunnableConfig): Promise<WorkflowStateUpdate> => {
     const run = config.configurable?.wfRun as RunContext;

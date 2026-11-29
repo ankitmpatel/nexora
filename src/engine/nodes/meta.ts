@@ -367,6 +367,17 @@ export const CONTINUE_ON_ERROR_FIELD: FieldDef = {
   help: "On failure, output { error } instead of failing the run.",
 };
 
+/** Free-text notes on any node: documentation for people, ignored when the workflow runs. */
+export const NOTES_FIELD: FieldDef = {
+  key: "notes",
+  label: "Notes",
+  kind: "textarea",
+  default: "",
+  raw: true,
+  rows: 4,
+  help: "For you and your team. Shown on the canvas; not used when the workflow runs.",
+};
+
 export function defaultConfig(type: string): Record<string, unknown> {
   const meta = NODE_META_MAP[type];
   if (!meta) return {};
