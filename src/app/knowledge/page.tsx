@@ -11,7 +11,7 @@ export default function KnowledgePage() {
       <PageHeader title="Knowledge bases" description="Documents are chunked, embedded, and stored in SQLite. Use them with the Retrieve node or the agent's knowledge base search tool." />
       <KnowledgeView
         initial={listKnowledgeBases()}
-        defaults={{ provider: getSetting("embedding_provider") ?? "openai", model: getSetting("embedding_model") ?? "text-embedding-3-small" }}
+        defaults={{ provider: getSetting("embedding_provider") ?? "local", model: getSetting("embedding_model") ?? "lexical-v1" }}
       />
     </>
   );

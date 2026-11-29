@@ -8,10 +8,12 @@ export const SETTING_KEYS = [
   "ollama_base_url",
   "embedding_provider",
   "embedding_model",
+  "embedding_api_key",
+  "embedding_base_url",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key"];
+export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key", "embedding_api_key"];
 
 const ENV_FALLBACK: Partial<Record<SettingKey, string>> = {
   anthropic_api_key: "ANTHROPIC_API_KEY",
@@ -22,8 +24,8 @@ const ENV_FALLBACK: Partial<Record<SettingKey, string>> = {
 
 const DEFAULTS: Partial<Record<SettingKey, string>> = {
   ollama_base_url: "http://127.0.0.1:11434",
-  embedding_provider: "openai",
-  embedding_model: "text-embedding-3-small",
+  embedding_provider: "local",
+  embedding_model: "lexical-v1",
 };
 
 export function getSetting(key: SettingKey): string | undefined {

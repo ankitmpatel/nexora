@@ -29,6 +29,27 @@ export async function ingestDocument(kbId: string, name: string, content: string
   return { id: docId, chunkCount: chunks.length };
 }
 
+/**
+ * Switch a knowledge base to another embedding provider/model, re-embedding every chunk.
+ * New vectors are computed first, so a failing provider leaves the knowledge base unchanged.
+ */
+export async function setKnowledgeBaseEmbedding(kbId: string, provider: string, model: string) {
+  getKnowledgeBase(kbId);
+  const chunks = db.select({ id: schema.kbChunks.id, content: schema.kbChunks.content }).from(schema.kbChunks).where(eq(schema.kbChunks.kbId, kbId)).all();
+  const embeddings = getEmbeddings(provider, model);
+  const vectors: number[][] = [];
+  for (let i = 0; i < chunks.length; i += 100) {
+    vectors.push(...(await embeddings.embedDocuments(chunks.slice(i, i + 100).map((c) => c.content))));
+  }
+  db.transaction((tx) => {
+    chunks.forEach((c, i) => {
+      tx.update(schema.kbChunks).set({ embedding: Buffer.from(new Float32Array(vectors[i]).buffer) }).where(eq(schema.kbChunks.id, c.id)).run();
+    });
+    tx.update(schema.knowledgeBases).set({ embeddingProvider: provider, embeddingModel: model }).where(eq(schema.knowledgeBases.id, kbId)).run();
+  });
+  return { reembedded: chunks.length };
+}
+
 export interface RetrievedChunk {
   content: string;
   score: number;
@@ -54,8 +75,8 @@ export function listKnowledgeBases() {
       embeddingProvider: schema.knowledgeBases.embeddingProvider,
       embeddingModel: schema.knowledgeBases.embeddingModel,
       createdAt: schema.knowledgeBases.createdAt,
-      documentCount: sql<number>`(select count(*) from kb_documents d where d.kb_id = ${schema.knowledgeBases.id})`,
-      chunkCount: sql<number>`(select count(*) from kb_chunks c where c.kb_id = ${schema.knowledgeBases.id})`,
+      documentCount: sql<number>`(select count(*) from kb_documents d where d.kb_id = "knowledge_bases"."id")`,
+      chunkCount: sql<number>`(select count(*) from kb_chunks c where c.kb_id = "knowledge_bases"."id")`,
     })
     .from(schema.knowledgeBases)
     .all();

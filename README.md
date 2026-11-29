@@ -41,7 +41,7 @@ Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph 
 ## Memory & RAG
 
 - LLM and Agent nodes with **Conversation memory** turned on store their messages in the LangGraph `SqliteSaver`. Each thread is keyed `agentId:sessionId:memoryKey`, and nodes that share a memory key share history. You can view and clear sessions on the agent's page.
-- **Knowledge bases**: documents are split with `RecursiveCharacterTextSplitter`, embedded with OpenAI or Ollama (Anthropic has no embeddings API), and stored in SQLite. Search runs through `SqliteVectorStore`, a LangChain `VectorStore` that does brute-force cosine similarity.
+- **Knowledge bases**: documents are split with `RecursiveCharacterTextSplitter`, embedded, and stored in SQLite. Embeddings come from the built-in `lexical-v1` embedder (no API key or download; keyword matching that tolerates plurals and typos), from any OpenAI-compatible API, or from Ollama. Anthropic and Groq have no embeddings API. OpenAI-compatible embeddings can use their own key and base URL (Settings → Embeddings), so chat can run on Groq while embeddings go elsewhere. Each knowledge base can switch provider later, and its chunks are re-embedded. Search runs through `SqliteVectorStore`, a LangChain `VectorStore` that does brute-force cosine similarity.
 
 ## Architecture
 

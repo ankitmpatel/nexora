@@ -4,13 +4,14 @@ import { db, schema } from "@/db/client";
 import { readJson, route } from "@/lib/api";
 import { listKnowledgeBases } from "@/lib/rag/kb";
 import { getSetting } from "@/lib/settings";
+import { EMBEDDING_PROVIDER_IDS } from "@/lib/llm/models";
 
 export const GET = route(async () => listKnowledgeBases());
 
 const Create = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(1000).default(""),
-  embeddingProvider: z.enum(["openai", "ollama"]).optional(),
+  embeddingProvider: z.enum(EMBEDDING_PROVIDER_IDS).optional(),
   embeddingModel: z.string().min(1).optional(),
 });
 
@@ -22,8 +23,8 @@ export const POST = route(async (req: Request) => {
       id,
       name: body.name,
       description: body.description,
-      embeddingProvider: body.embeddingProvider ?? getSetting("embedding_provider") ?? "openai",
-      embeddingModel: body.embeddingModel ?? getSetting("embedding_model") ?? "text-embedding-3-small",
+      embeddingProvider: body.embeddingProvider ?? getSetting("embedding_provider") ?? "local",
+      embeddingModel: body.embeddingModel ?? getSetting("embedding_model") ?? "lexical-v1",
     })
     .run();
   return listKnowledgeBases().find((k) => k.id === id);

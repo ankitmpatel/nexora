@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, FileText, Plus, Search, Trash2, Upload } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Input, Label, Modal, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, Select, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { EMBEDDING_PROVIDERS, EMBEDDING_SUGGESTIONS, type EmbeddingProviderId } from "@/lib/llm/models";
 
 interface KbRow {
   id: string;
@@ -94,7 +95,7 @@ function CreateKbModal({ open, onClose, onCreated, defaults }: { open: boolean; 
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
         <p className="text-xs text-muted">
-          Embeddings: <code className="font-mono">{defaults.provider} / {defaults.model}</code> (change under Settings).
+          Embeddings: <code className="font-mono">{EMBEDDING_PROVIDERS.find((p) => p.id === defaults.provider)?.label ?? defaults.provider} / {defaults.model}</code>. You can switch it later.
         </p>
         {err && <p className="text-sm text-danger">{err}</p>}
       </div>
@@ -110,6 +111,8 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
   const [err, setErr] = useState("");
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ content: string; score: number; document: string }[] | null>(null);
+  const [editingEmb, setEditingEmb] = useState(false);
+  const [notice, setNotice] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = () => api<{ kb: KbRow & { createdAt: number }; documents: Doc[] }>(`/api/knowledge/${kbId}`).then(setData);
@@ -121,6 +124,7 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
   const ingest = async (body: RequestInit & { json?: unknown }) => {
     setBusy(true);
     setErr("");
+    setNotice("");
     try {
       await api(`/api/knowledge/${kbId}/documents`, { method: "POST", ...body });
       setName("");
@@ -170,11 +174,14 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
         <div>
           <h2 className="text-base font-semibold">{data.kb.name}</h2>
           <p className="text-sm text-muted">{data.kb.description}</p>
-          <div className="mt-1 flex gap-2">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             <Badge>
-              {data.kb.embeddingProvider} / {data.kb.embeddingModel}
+              {EMBEDDING_PROVIDERS.find((p) => p.id === data.kb.embeddingProvider)?.label ?? data.kb.embeddingProvider} / {data.kb.embeddingModel}
             </Badge>
             <Badge>id: {data.kb.id}</Badge>
+            <button className="text-xs text-accent hover:underline" onClick={() => setEditingEmb((v) => !v)}>
+              {editingEmb ? "Cancel" : "Change embeddings"}
+            </button>
           </div>
         </div>
         <Button variant="danger" size="sm" onClick={removeKb}>
@@ -182,6 +189,19 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
         </Button>
       </div>
 
+      {editingEmb && (
+        <EmbeddingSwitcher
+          kb={data.kb}
+          onDone={async (n) => {
+            setEditingEmb(false);
+            setErr("");
+            setNotice(n ? `Re-embedded ${n} chunks.` : "Embeddings updated.");
+            await load();
+            onChange();
+          }}
+        />
+      )}
+      {notice && <div className="rounded-md bg-success/10 px-3 py-2 text-sm text-success">{notice}</div>}
       {err && <div className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{err}</div>}
 
       <Card className="space-y-3 p-4">
@@ -234,5 +254,62 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
         ))}
       </Card>
     </div>
+  );
+}
+
+function EmbeddingSwitcher({ kb, onDone }: { kb: KbRow; onDone: (reembedded: number) => void }) {
+  const [provider, setProvider] = useState<EmbeddingProviderId>((EMBEDDING_PROVIDERS.some((p) => p.id === kb.embeddingProvider) ? kb.embeddingProvider : "local") as EmbeddingProviderId);
+  const [model, setModel] = useState(kb.embeddingModel);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const apply = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await api<{ reembedded: number }>(`/api/knowledge/${kb.id}`, { method: "PATCH", json: { embeddingProvider: provider, embeddingModel: model } });
+      onDone(res.reembedded);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="text-sm font-semibold">Embeddings for this knowledge base</div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <Label>Provider</Label>
+          <Select
+            value={provider}
+            onChange={(e) => {
+              const p = e.target.value as EmbeddingProviderId;
+              setProvider(p);
+              setModel(EMBEDDING_SUGGESTIONS[p][0]);
+            }}
+          >
+            {EMBEDDING_PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <Label>Model</Label>
+          <Input list="kb-emb-models" className="font-mono text-xs" disabled={provider === "local"} value={model} onChange={(e) => setModel(e.target.value)} />
+          <datalist id="kb-emb-models">
+            {EMBEDDING_SUGGESTIONS[provider].map((m) => <option key={m} value={m} />)}
+          </datalist>
+        </div>
+      </div>
+      <p className="text-xs text-muted">
+        {kb.chunkCount ? `All ${kb.chunkCount} chunks are re-embedded with the new model. If that fails, nothing changes.` : "No chunks yet, so nothing needs re-embedding."}
+      </p>
+      {err && <p className="text-sm text-danger">{err}</p>}
+      <Button variant="primary" size="sm" disabled={busy || !model.trim() || (provider === kb.embeddingProvider && model === kb.embeddingModel)} onClick={apply}>
+        {busy ? "Re-embedding…" : "Apply"}
+      </Button>
+    </Card>
   );
 }
