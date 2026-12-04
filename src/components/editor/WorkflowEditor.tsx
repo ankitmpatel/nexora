@@ -29,6 +29,7 @@ import { FlowNode as FlowNodeComponent } from "./FlowNode";
 import { Palette, DRAG_MIME } from "./Palette";
 import { ConfigPanel } from "./ConfigPanel";
 import { RunPanel } from "./RunPanel";
+import { ChatDock } from "./ChatDock";
 import { toGraph, useEditor, type FlowNode, type Lookups, type WorkflowMeta } from "./store";
 
 const nodeTypes = Object.fromEntries(Object.keys(NODE_META_MAP).map((t) => [t, FlowNodeComponent]));
@@ -340,6 +341,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
                 <Controls showInteractive={false} />
                 <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-md !border !border-border" style={{ width: 150, height: 96 }} />
             </ReactFlow>
+            <ChatDock />
           </div>
           {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={listen} onClose={() => setShowRun(false)} />}
         </div>

@@ -56,6 +56,18 @@ Add Model Context Protocol servers on the **MCP** page, either by command (stdio
 - **Gmail (Google's official server)**: click **Add Gmail (Google)**. It uses `https://gmailmcp.googleapis.com/mcp/v1self`, the endpoint for hosts that can't show approval prompts (no send/reply/forward). Create a *Web application* OAuth client in Google Auth Platform with "Use this client for an AI-powered agent" ticked, enable the Gmail API and Gmail MCP API, and pick only the scopes the agent needs.
 - `tests/fixtures/mcp-server.mjs` is a tiny stdio server (add, echo, whoami) for trying things out: `node /absolute/path/to/tests/fixtures/mcp-server.mjs`.
 
+## Workflow assistant
+
+Click **Ask AI** at the bottom of the workflow editor and describe what you want: *"build a flow that classifies support emails and drafts replies for urgent ones"*, or *"add a step that translates the reply to Spanish"*. The assistant edits the canvas through one checked tool, `edit_workflow`:
+
+- **Checked operations:** every operation is checked against the node catalog (types, config fields, select options, branch handles, knowledge base, workflow and MCP references, valid `{{…}}` paths). Rejected operations come back to the model with a message saying how to fix them, along with the validation report.
+- **Live and undoable:** changes appear on the canvas as they happen and save automatically. **Undo changes** / **Redo changes** reverts or reapplies a whole turn.
+- **Layout:** new nodes are placed next to their parents, and existing nodes only move to make room for an insert. A starter workflow is laid out from scratch.
+- **Model choice:** the gear icon picks the assistant's provider and model, saved in this browser. **Agent default** uses the workflow's agent model. Larger models build better workflows.
+- **Free tiers:** rate limits ("try again in 28s") are waited out, and a malformed tool call is resampled.
+
+Code: `src/lib/assistant/` (the draft and the tools), `src/app/api/workflows/[id]/assistant/route.ts` (NDJSON stream), `src/components/editor/ChatDock.tsx`. The node catalog in the prompt is generated from `meta.ts`, so a new node type is available to the assistant automatically.
+
 ## Architecture
 
 ```
@@ -76,7 +88,7 @@ src/components/editor/   React Flow editor (zustand store, palette, config panel
 2. Write a `NodeExecutor` that returns `{ output, route?, vars?, results?, usage? }`.
 3. Register it in `src/engine/registry.ts`.
 
-The editor, validation, templating, run logging, and streaming all pick it up automatically.
+The editor, validation, templating, run logging, streaming, and the workflow assistant all pick it up automatically.
 
 ## Notes
 
