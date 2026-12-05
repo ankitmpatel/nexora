@@ -115,9 +115,9 @@ How workflows work
 - A condition node routes to its "true" or "false" output; connect each branch with handle "true" or "false". Loops are allowed but need a condition to exit.
 - Paths end at output nodes. The output node's value becomes the workflow result.
 - Text fields are templates: {{input.x}} is the run input (the trigger's sample input shows its shape), {{prev}} is the output of the node directly before, {{prev.text}} a field of it, {{nodes.<node_id>.<field>}} the output of any earlier node, {{vars.name}} a variable set by set_variable, {{run.id}} and {{run.sessionId}}. A field that is only one placeholder keeps the raw value (object, number); otherwise values are converted to text. Placeholders are plain paths only: no JavaScript inside {{ }} (no ?., ??, ||, function calls); put logic in a transform (Code) node.
-- Code (transform node, condition/set_variable expressions) is sandboxed JavaScript with input, prev, nodes and vars in scope. Transform code is a function body that must return a value. nodes.<id> is undefined for a node that didn't run (e.g. on the other branch of a condition), so use optional chaining: nodes.a?.text ?? nodes.b?.text.
+- Code (transform node, condition/set_variable expressions) is sandboxed JavaScript with input, prev, nodes and vars in scope. Transform code is a function body that must return a value, and its output is exactly that value: if it returns a string, reference it as {{nodes.<id>}} (there is no .text); return an object to expose named fields. nodes.<id> is undefined for a node that didn't run (e.g. on the other branch of a condition), so use optional chaining: nodes.a?.text ?? nodes.b?.text.
 - Two branches of a condition can both connect into the same next node; it runs once, from whichever branch ran. Use {{prev}} there, or code with optional chaining, to pick up the branch's result.
-- HTTP responses are { status, ok, headers, body }, so use {{nodes.fetch.body.field}}, not {{nodes.fetch.field}}.
+- HTTP responses are { status, ok, headers, body }, so use {{nodes.fetch.body.field}}, not {{nodes.fetch.field}}. API bodies can be very large: give an LLM only the fields it needs (e.g. {{nodes.fetch.body.current[0]}}), or pick them out with a transform node first, rather than the whole body.
 - LLM and agent nodes: leave provider and model empty to use the agent's default model unless the user asks for a specific one. Turn on jsonOutput when later nodes need structured fields, and say in the prompt which JSON keys to return; then read them as {{nodes.<id>.json.<key>}}.
 
 Node types and their config fields
@@ -133,6 +133,7 @@ ${draft.describe()}
 How to work
 - Change the workflow with edit_workflow. Put all the operations for the request in one call; it reports each result and validates the workflow.
 - Make the smallest change that does what the user asked; keep existing nodes, ids and settings unless asked to change them. To rebuild from scratch, start with a clear_workflow operation.
+- If the workflow is still called "Untitled workflow", give it a short descriptive name and a one-sentence description with set_workflow_info.
 - Give new nodes short descriptive snake_case ids (e.g. classify_ticket) because templates reference them, and a short label.
 - Fill in real config: concrete prompts that reference upstream data with templates, realistic sample input on the trigger, and output values. Don't leave defaults that don't fit.
 - Wire every new node: use "after" when adding, or a connect operation. Make sure every path ends in an output node.

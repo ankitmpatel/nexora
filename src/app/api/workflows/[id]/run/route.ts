@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { NextRequest } from "next/server";
-import { HttpError, readJson, route } from "@/lib/api";
+import { HttpError, assertWorkflowAccess, keyRoute, readJson, requestApiKey } from "@/lib/api";
 import { getWorkflow } from "@/lib/repo";
 import { startRun } from "@/engine/run";
 import { GraphValidationError } from "@/engine/compile";
@@ -12,14 +12,16 @@ const RunBody = z.object({
   wait: z.boolean().optional(),
 });
 
-export const POST = route(async (req: NextRequest, ctx: RouteContext<"/api/workflows/[id]/run">) => {
+/** Starts a run. Scripts can call this with an API key (`Authorization: Bearer af_…`). */
+export const POST = keyRoute(async (req: NextRequest, ctx: RouteContext<"/api/workflows/[id]/run">) => {
   const { id } = await ctx.params;
+  assertWorkflowAccess(req, id);
   const wf = getWorkflow(id);
   const errors = validateGraph(wf.graph).filter((i) => i.level === "error");
   if (errors.length) throw new HttpError(422, "Workflow has errors", errors);
   const body = RunBody.parse(await readJson(req));
   try {
-    const { runId, done } = startRun({ workflowId: id, input: body.input ?? {}, sessionId: body.sessionId, trigger: "manual" });
+    const { runId, done } = startRun({ workflowId: id, input: body.input ?? {}, sessionId: body.sessionId, trigger: requestApiKey(req) ? "api" : "manual" });
     if (body.wait) return await done;
     return { runId };
   } catch (e) {

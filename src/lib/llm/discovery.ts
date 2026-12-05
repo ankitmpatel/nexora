@@ -1,6 +1,7 @@
 import type { ProviderId } from "@/engine/types";
 import { getSetting } from "@/lib/settings";
 import { ProviderConfigError } from "./errors";
+import { credentialProblem } from "./models";
 
 export interface DiscoveredModel {
   id: string;
@@ -32,6 +33,8 @@ async function getJson(url: string, headers: Record<string, string> = {}): Promi
 async function anthropicModels(): Promise<DiscoveredModel[]> {
   const apiKey = getSetting("anthropic_api_key");
   if (!apiKey) throw new ProviderConfigError("Add an Anthropic API key first.");
+  const problem = credentialProblem("anthropic_api_key", apiKey);
+  if (problem) throw new ProviderConfigError(problem);
   const out: DiscoveredModel[] = [];
   let after: string | undefined;
   // Paginated; a handful of pages at most.

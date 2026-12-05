@@ -40,7 +40,9 @@ export async function httpRequest(opts: HttpRequestOptions): Promise<HttpRespons
   const res = await fetch(url, { method: opts.method, headers, body, signal });
   const text = await res.text();
   let parsed: unknown = text;
-  if ((res.headers.get("content-type") ?? "").includes("json")) {
+  // Some APIs (e.g. wttr.in) send JSON labelled text/plain; parse anything that is clearly a JSON object or array.
+  const looksJson = /^\s*[[{]/.test(text) && /[\]}]\s*$/.test(text);
+  if ((res.headers.get("content-type") ?? "").includes("json") || looksJson) {
     try {
       parsed = JSON.parse(text);
     } catch {

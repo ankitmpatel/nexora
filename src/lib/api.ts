@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { SESSION_COOKIE } from "@/lib/auth/constants";
+import { getRequestSession, isCrossOrigin, readSessionToken, sessionCookie, type SessionUser } from "@/lib/auth/session";
+import { AuthError } from "@/lib/auth/users";
+import { keyAllowsWorkflow, readBearer, validateApiKey, type ApiKeyAuth } from "@/lib/auth/apiKeys";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
@@ -9,19 +13,105 @@ export class HttpError extends Error {
 
 export const notFound = (what = "Not found") => new HttpError(404, what);
 
-/** Wrap a route handler: JSON errors for thrown HttpError / ZodError / anything else. */
-export function route<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>) {
+interface RouteOptions {
+  /** Require a signed-in user (default true). */
+  auth?: boolean;
+  /** Reject cross-origin POST/PUT/PATCH/DELETE (default true). Off for webhooks, which servers call. */
+  sameOrigin?: boolean;
+  /** Also accept an API key (`Authorization: Bearer af_…`). Only the workflow run endpoints do. */
+  apiKey?: boolean;
+}
+
+const keysPerRequest = new WeakMap<Request, ApiKeyAuth>();
+
+/**
+ * Checks the request's credentials. Returns an error response, or null when the request may go on.
+ * An API key, when sent, takes precedence over the session cookie, and is refused on endpoints that
+ * don't accept keys rather than silently ignored.
+ */
+export function authenticate(req: Request, opts: { apiKey?: boolean } = {}): Response | null {
+  const bearer = readBearer(req);
+  if (bearer !== undefined || req.headers.has("authorization")) {
+    if (!opts.apiKey) return NextResponse.json({ error: "API keys can only be used with the workflow run endpoints", code: "api_key_not_allowed" }, { status: 403 });
+    const auth = validateApiKey(bearer);
+    if (!auth) return NextResponse.json({ error: "Invalid, expired or revoked API key", code: "invalid_api_key" }, { status: 401 });
+    keysPerRequest.set(req, auth);
+    return null;
+  }
+  if (!getRequestSession(req)) return NextResponse.json({ error: "Not signed in", code: "unauthenticated" }, { status: 401 });
+  return null;
+}
+
+/** The API key a request was authenticated with, if it used one. */
+export const requestApiKey = (req: Request): ApiKeyAuth | undefined => keysPerRequest.get(req);
+
+/** For endpoints that accept API keys: refuses keys limited to other workflows. Sessions may use any workflow. */
+export function assertWorkflowAccess(req: Request, workflowId: string) {
+  const auth = requestApiKey(req);
+  if (auth && !keyAllowsWorkflow(auth.key, workflowId)) throw new HttpError(403, "This API key can't access this workflow");
+}
+
+function wrap<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>, opts: RouteOptions) {
   return async (...args: A): Promise<Response> => {
     try {
+      const req = args[0] instanceof Request ? args[0] : undefined;
+      let session: SessionUser | null = null;
+      if (req && opts.sameOrigin !== false && isCrossOrigin(req)) throw new HttpError(403, "Cross-origin request blocked");
+      if (opts.auth !== false) {
+        if (!req) return NextResponse.json({ error: "Not signed in", code: "unauthenticated" }, { status: 401 });
+        const denied = authenticate(req, opts);
+        if (denied) return denied;
+        session = requestApiKey(req) ? null : getRequestSession(req);
+      }
       const res = await fn(...args);
-      return res instanceof Response ? res : NextResponse.json(res ?? { ok: true });
+      const out = res instanceof Response ? res : NextResponse.json(res ?? { ok: true });
+      // Sliding sessions: send the cookie again with the later expiry.
+      if (session?.renewed && req && out instanceof NextResponse && !out.cookies.get(SESSION_COOKIE)) {
+        const token = readSessionToken(req);
+        if (token) out.cookies.set(sessionCookie(req, token, session.session.expiresAt));
+      }
+      return out;
     } catch (err) {
-      if (err instanceof HttpError) return NextResponse.json({ error: err.message, details: err.details }, { status: err.status });
+      if (err instanceof HttpError || err instanceof AuthError) {
+        return NextResponse.json({ error: err.message, details: err instanceof HttpError ? err.details : undefined }, { status: err.status });
+      }
       if (err instanceof ZodError) return NextResponse.json({ error: "Invalid request", details: err.issues }, { status: 400 });
       console.error(err);
       return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
     }
   };
+}
+
+/** Wrap a route handler: requires a signed-in user; JSON errors for thrown HttpError / ZodError / anything else. */
+export function route<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>) {
+  return wrap(fn, {});
+}
+
+/**
+ * Like `route`, but scripts may also call it with an API key. Handlers must call
+ * `assertWorkflowAccess(req, workflowId)` for whatever workflow they touch.
+ */
+export function keyRoute<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>) {
+  return wrap(fn, { apiKey: true });
+}
+
+/** Like `route`, for handlers anyone may call (sign-in, password reset, webhooks). */
+export function publicRoute<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>, opts: Omit<RouteOptions, "auth"> = {}) {
+  return wrap(fn, { ...opts, auth: false });
+}
+
+/** The signed-in user for a request inside `route()`. */
+export function currentSession(req: Request): SessionUser {
+  const s = getRequestSession(req);
+  if (!s) throw new HttpError(401, "Not signed in");
+  return s;
+}
+
+/** The signed-in user, who must be an admin. */
+export function requireAdmin(req: Request): SessionUser {
+  const s = currentSession(req);
+  if (s.user.role !== "admin") throw new HttpError(403, "Only admins can do this");
+  return s;
 }
 
 export async function readJson(req: Request): Promise<unknown> {

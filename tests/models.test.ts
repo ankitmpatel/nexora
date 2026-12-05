@@ -102,6 +102,19 @@ describe("model catalog", () => {
     expect(catalog.providerStatuses().find((p) => p.id === "anthropic")?.lastError).toMatch(/401/);
   });
 
+  it("explains that a Claude subscription token isn't an API key, without calling the API", async () => {
+    setSettings({ anthropic_api_key: "sk-ant-oat01-abc" });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    expect(() => getChatModel({ provider: "anthropic", model: "claude-opus-5-5" })).toThrow(/subscription token/);
+    const r = await catalog.refreshProviderModels("anthropic");
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/console\.anthropic\.com/) });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    setSettings({ anthropic_api_key: "sk-ant-api03-abc" });
+    expect(() => getChatModel({ provider: "anthropic", model: "claude-opus-5-5" })).not.toThrow();
+    setSettings({ anthropic_api_key: "" });
+  });
+
   it("refuses to build a chat model for a provider that is off", () => {
     catalog.setProviderEnabled("ollama", false);
     expect(() => getChatModel({ provider: "ollama", model: "llama3.2" })).toThrow(ProviderConfigError);

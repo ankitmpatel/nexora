@@ -1,11 +1,14 @@
 import type { NextRequest } from "next/server";
 import { loadServerTools } from "@/lib/mcp";
 import { completeAuthorization } from "@/lib/mcpOAuth";
+import { getRequestSession } from "@/lib/auth/session";
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Where the OAuth provider sends the browser back. Exchanges the code, then tells the opener window. */
 export async function GET(req: NextRequest) {
+  // The popup carries the session cookie (SameSite=Lax allows top-level redirects back to us).
+  if (!getRequestSession(req)) return Response.redirect(new URL("/login", req.url), 303);
   let ok = true;
   let title = "Connected";
   let detail = "";

@@ -3,10 +3,12 @@ import { Bot, Workflow } from "lucide-react";
 import { listAgents } from "@/lib/repo";
 import { PageHeader } from "@/components/PageHeader";
 import { NewAgentButton } from "@/components/agents/NewAgentButton";
+import { requireUser } from "@/lib/auth/dal";
 
 export const dynamic = "force-dynamic";
 
-export default function AgentsPage() {
+export default async function AgentsPage() {
+  await requireUser();
   const agents = listAgents();
   return (
     <>

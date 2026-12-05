@@ -6,7 +6,7 @@ import { compileWorkflow, NODE_TAG_PREFIX, type StreamEventLike } from "./compil
 import type { RunContext } from "./context";
 import type { WorkflowStateType } from "./state";
 
-export type RunTrigger = "manual" | "webhook" | "cron" | "workflow";
+export type RunTrigger = "manual" | "webhook" | "cron" | "workflow" | "api";
 
 export interface StartRunOptions {
   workflowId: string;

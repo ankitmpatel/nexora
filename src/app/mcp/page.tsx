@@ -1,10 +1,12 @@
 import { listMcpServers, publicServer } from "@/lib/mcp";
 import { PageHeader } from "@/components/PageHeader";
 import { McpView } from "@/components/mcp/McpView";
+import { requireUser } from "@/lib/auth/dal";
 
 export const dynamic = "force-dynamic";
 
-export default function McpPage() {
+export default async function McpPage() {
+  await requireUser();
   return (
     <>
       <PageHeader

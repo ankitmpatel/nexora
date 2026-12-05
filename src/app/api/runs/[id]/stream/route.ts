@@ -2,10 +2,21 @@ import type { NextRequest } from "next/server";
 import { subscribe } from "@/engine/bus";
 import { getRun } from "@/lib/repo";
 import type { RunEvent } from "@/engine/types";
+import { HttpError, assertWorkflowAccess, authenticate, requestApiKey } from "@/lib/api";
 
 /** Server-Sent Events: replays buffered events for the run, then streams live ones. */
 export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/stream">) {
+  const denied = authenticate(req, { apiKey: true });
+  if (denied) return denied;
   const { id } = await ctx.params;
+  if (requestApiKey(req)) {
+    try {
+      assertWorkflowAccess(req, getRun(id).run.workflowId);
+    } catch (e) {
+      if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+      throw e;
+    }
+  }
   const encoder = new TextEncoder();
   let cleanup = () => {};
 

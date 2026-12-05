@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Copy, GraduationCap, MessageSquare, Plus, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Copy, GraduationCap, MessageSquare, Plus, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
 import type { Agent, Session } from "@/db/schema";
 import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
 import { PageHeader } from "@/components/PageHeader";
 import { ModelPicker } from "@/components/ModelPicker";
+import { AI_PLACEHOLDER_NAME, queueAssistantPrompt } from "@/components/editor/assistantHandoff";
 
 interface WorkflowRow {
   id: string;
@@ -124,12 +125,43 @@ function TourButton({ agentId }: { agentId: string }) {
 function NewWorkflowButton({ agentId }: { agentId: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"blank" | "ai">("blank");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const ready = mode === "ai" ? prompt.trim().length > 0 : name.trim().length > 0;
+
   const create = async () => {
-    const wf = await api<{ id: string }>("/api/workflows", { method: "POST", json: { agentId, name, description } });
-    router.push(`/workflows/${wf.id}`);
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const wf = await api<{ id: string }>("/api/workflows", {
+        method: "POST",
+        json: { agentId, name: name.trim() || AI_PLACEHOLDER_NAME, description },
+      });
+      // The editor's assistant dock picks this up, opens, and starts building.
+      if (mode === "ai") queueAssistantPrompt(wf.id, prompt.trim());
+      router.push(`/workflows/${wf.id}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
   };
+
+  const tab = (m: typeof mode, label: ReactNode) => (
+    <button
+      role="tab"
+      aria-selected={mode === m}
+      onClick={() => setMode(m)}
+      className={cn("flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium", mode === m ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg")}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>
@@ -137,23 +169,57 @@ function NewWorkflowButton({ agentId }: { agentId: string }) {
       </Button>
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => !busy && setOpen(false)}
         title="New workflow"
         footer={
-          <Button variant="primary" disabled={!name.trim()} onClick={create}>
-            Create & open editor
+          <Button variant="primary" disabled={!ready || busy} onClick={create}>
+            {mode === "ai" ? <Sparkles size={14} /> : null}
+            {busy ? "Creating…" : mode === "ai" ? "Create & build with AI" : "Create & open editor"}
           </Button>
         }
       >
         <div className="space-y-3">
-          <div>
-            <Label>Name</Label>
-            <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Summarize inbound emails" />
+          <div role="tablist" aria-label="How to start" className="flex gap-1 rounded-lg bg-surface-2 p-1">
+            {tab("blank", "Start blank")}
+            {tab("ai", (
+              <>
+                <Sparkles size={12} /> Describe with AI
+              </>
+            ))}
           </div>
+          {mode === "ai" && (
+            <div>
+              <Label hint="The assistant builds it in the editor; you can undo or refine">What should it do?</Label>
+              <Textarea
+                autoFocus
+                rows={5}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void create();
+                }}
+                placeholder="e.g. When a support email arrives by webhook, classify its urgency with an LLM. Draft a reply for urgent ones and return everything else unchanged."
+              />
+              <p className="mt-1 text-[11px] text-muted">Uses the assistant model chosen in the editor (the agent&apos;s default unless you changed it). ⌘/Ctrl+Enter to create.</p>
+            </div>
+          )}
           <div>
-            <Label hint="Shown to agents that can call this workflow as a tool">Description</Label>
-            <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <Label hint={mode === "ai" ? "Optional: the assistant names it if you don't" : undefined}>Name</Label>
+            <Input
+              autoFocus={mode === "blank"}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void create()}
+              placeholder="Summarize inbound emails"
+            />
           </div>
+          {mode === "blank" && (
+            <div>
+              <Label hint="Shown to agents that can call this workflow as a tool">Description</Label>
+              <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+            </div>
+          )}
+          {error && <p className="text-xs text-danger">{error}</p>}
         </div>
       </Modal>
     </>

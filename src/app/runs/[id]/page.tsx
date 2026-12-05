@@ -3,10 +3,12 @@ import { loadOr404 } from "@/lib/api";
 import { getRun, getWorkflow } from "@/lib/repo";
 import { PageHeader } from "@/components/PageHeader";
 import { RunDetail } from "@/components/RunDetail";
+import { requireUser } from "@/lib/auth/dal";
 
 export const dynamic = "force-dynamic";
 
 export default async function RunPage({ params }: PageProps<"/runs/[id]">) {
+  await requireUser();
   const { id } = await params;
   const { run, steps } = await loadOr404(() => getRun(id));
   const wf = getWorkflow(run.workflowId);

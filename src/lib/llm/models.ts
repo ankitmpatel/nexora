@@ -31,6 +31,18 @@ export const PROVIDERS: { id: ProviderId; label: string }[] = [
 export const PROVIDER_IDS = ["anthropic", "openai", "ollama"] as const satisfies readonly ProviderId[];
 export const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
 
+/**
+ * Why a credential can't work, or undefined when it looks usable. Client-safe, so the settings
+ * form can warn while typing. Catches Claude subscription OAuth tokens (`sk-ant-oat…`, e.g. from
+ * `claude setup-token`): the API refuses them as `x-api-key`, and they're only for Claude Code and claude.ai.
+ */
+export function credentialProblem(key: string, value: string | undefined): string | undefined {
+  if (key === "anthropic_api_key" && value?.trim().startsWith("sk-ant-oat")) {
+    return "This is a Claude subscription token (sk-ant-oat…, e.g. from `claude setup-token`), not an API key. It only works with Claude Code and claude.ai. Create an API key (sk-ant-api03-…) at console.anthropic.com → Settings → API Keys.";
+  }
+  return undefined;
+}
+
 /** Fallbacks when no default is chosen in Settings → Models. */
 export const DEFAULT_PROVIDER: ProviderId = "anthropic";
 export const DEFAULT_MODEL = "claude-opus-5-5";

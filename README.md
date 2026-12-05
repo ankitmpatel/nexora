@@ -14,11 +14,49 @@ npm run dev        # http://localhost:3000
 npm test           # engine tests (vitest, mocked models)
 ```
 
+On first visit you're sent to **/setup** to create the admin account; after that, everything needs a sign-in (see [Authentication](#authentication)).
+
 On first boot the app seeds a **Starter Agent** with four example workflows: Support triage (LLM condition), Research assistant (tool agent), Chat with memory, and Draft → critique loop (cycles). Add an API key in Settings, open a workflow, and click **Run**.
 
 To learn how the pieces fit together, open an agent and click **Add guided tour**. It adds *Support triage — guided tour*, a support desk that uses 12 node types (Set variable, Code, LLM with JSON output, HTTP, Retrieve, Merge all/any, Condition in all three modes, Agent with tools and a sub-workflow, Clear memory, Template, Output), the *Acme Support Handbook* knowledge base (built-in embeddings), and a *Notify on-call* workflow the agent calls as a tool. Every node has **Notes** explaining its role and the `{{paths}}` it reads, and the trigger lists sample inputs for each route.
 
 Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph conversation memory). Set `DATA_DIR` to put it somewhere else.
+
+## Authentication
+
+Every page and API route needs a signed-in user, except the sign-in pages and webhook triggers (`/api/hooks/*`, which use their own secret).
+
+- **First run:** `/setup` creates the first account, an **admin**, and closes once any account exists. There is no public sign-up: admins add people in **Settings → Security → Users** as *member* (uses the app) or *admin* (also manages users and sign-in settings). All accounts share the same agents, workflows and settings.
+- **Sessions:** passwords are hashed with scrypt; the `af_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Sessions live in `data/app.db` (only a SHA-256 of the token is stored), slide while in use, and can be signed out from Settings. Changing or resetting a password signs out the account's other sessions. Cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests are rejected, and sign-in and reset requests are rate limited.
+- **Forgot password:** `/forgot-password` emails a one-time link that expires in 60 minutes. The reply is the same whether or not the email has an account. Without SMTP set up, the link is written to the server log. Admins can also create a link for anyone in Settings → Security → Users, and if you're locked out entirely, run `npm run auth:reset-link -- you@example.com`.
+- **Configuration** (Settings → Security → Sign-in settings, admins only; env vars are fallbacks):
+
+| Setting | Env var | Default |
+|---|---|---|
+| App URL (used in reset links) | `APP_URL` | `http://localhost:$PORT` |
+| Stay signed in for (days) | `AUTH_SESSION_DAYS` | 30 |
+| Minimum password length | `AUTH_PASSWORD_MIN_LENGTH` | 8 |
+| SMTP host / port / TLS | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | — / 587 / false |
+| SMTP username / password / from | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | — |
+
+  Set **App URL** when the app isn't at `http://localhost:3000`. Reset links never use the request's `Host` header, because that can be forged. **Send test email** checks the SMTP settings.
+
+### API keys
+
+Scripts call workflows with an API key instead of a browser session. Create one in **Settings → Security → API keys**. It's shown once, so copy it then.
+
+```bash
+curl -X POST http://localhost:3000/api/workflows/<workflow-id>/run \
+  -H "Authorization: Bearer af_…" \
+  -H "content-type: application/json" \
+  -d '{"input": {"text": "hello"}, "wait": true}'
+```
+
+- **Where keys work:** only on the run endpoints: `POST /api/workflows/:id/run`, `GET /api/workflows/:id/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/stream` and `POST /api/runs/:id/cancel`. Any other endpoint answers `403` to a key, so a leaked key can't edit workflows, read settings or create more keys.
+- **Who a key acts as:** its owner. Runs it starts show the trigger `api`. A key can be limited to chosen workflows and can expire after 30 days, 90 days or a year. Revoking it, or deleting its owner, stops it at once. Changing a password doesn't revoke keys.
+- **How keys are stored:** only as a SHA-256 hash. The workflow ID is in the editor's URL (`/workflows/<id>`).
+
+Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `src/proxy.ts` (an optimistic cookie check that redirects to `/login`), `route()` / `keyRoute()` / `publicRoute()` in `src/lib/api.ts` (the real check for API routes; `keyRoute` also takes API keys), `requireUser()` in `src/lib/auth/dal.ts` (pages), and `src/app/api/auth/`.
 
 ## Node types
 
@@ -36,7 +74,7 @@ Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph 
 
 ## Triggers
 
-- **Manual**: the Run button, or `POST /api/workflows/:id/run` with `{ "input": {...}, "sessionId": "abc", "wait": true }`.
+- **Manual**: the Run button, or `POST /api/workflows/:id/run` with `{ "input": {...}, "sessionId": "abc", "wait": true }` . Scripts authenticate with an [API key](#api-keys).
 - **Webhook**: `POST /api/hooks/:workflowId?wait=true&session=abc`. If the trigger has a secret, send it in the `x-webhook-secret` header.
 - **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is saved.
 

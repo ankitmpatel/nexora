@@ -1,8 +1,10 @@
 import type { NextRequest } from "next/server";
-import { route } from "@/lib/api";
+import { assertWorkflowAccess, keyRoute } from "@/lib/api";
 import { getRun } from "@/lib/repo";
 
-export const GET = route(async (_req: NextRequest, ctx: RouteContext<"/api/runs/[id]">) => {
+export const GET = keyRoute(async (req: NextRequest, ctx: RouteContext<"/api/runs/[id]">) => {
   const { id } = await ctx.params;
-  return getRun(id);
+  const result = getRun(id);
+  assertWorkflowAccess(req, result.run.workflowId);
+  return result;
 });

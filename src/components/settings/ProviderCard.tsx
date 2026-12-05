@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { Badge, Button, Card, Input, Label, Toggle, api, cn, timeAgo } from "@/components/ui";
 import { setModelCatalog } from "@/components/useModelCatalog";
-import type { CatalogModel, ModelCatalog, ModelUsage, ProviderStatus } from "@/lib/llm/models";
+import { credentialProblem, type CatalogModel, type ModelCatalog, type ModelUsage, type ProviderStatus } from "@/lib/llm/models";
 
 export type PublicSettings = Record<string, { value: string; isSet: boolean; fromEnv: boolean }>;
 
@@ -143,6 +143,8 @@ export function ProviderCard({
 
   const pending = Object.fromEntries(fields.filter((f) => f.key in edits).map((f) => [f.key, edits[f.key]]));
   const dirty = Object.keys(pending).length > 0;
+  const problems = Object.fromEntries(Object.entries(pending).map(([k, v]) => [k, credentialProblem(k, v)]).filter(([, p]) => p));
+  const invalid = Object.keys(problems).length > 0;
   const val = (f: CredentialField) => (f.key in edits ? edits[f.key] : f.secret ? "" : (settings[f.key]?.value ?? ""));
 
   const call = async (fn: () => Promise<ModelCatalog>) => {
@@ -183,7 +185,12 @@ export function ProviderCard({
   };
 
   const saveCredentials = async () => {
-    await onSave(pending);
+    try {
+      await onSave(pending);
+    } catch (e) {
+      setNote({ ok: false, text: (e as Error).message });
+      return;
+    }
     await refresh();
   };
 
@@ -247,13 +254,14 @@ export function ProviderCard({
                   </Button>
                 )}
               </div>
+              {problems[f.key] && <p className="mt-1 text-xs text-danger">{problems[f.key]}</p>}
             </div>
           ))}
           {status.lastError && !note && <p className="text-xs text-danger">Last check: {status.lastError}</p>}
           {note && <p className={cn("text-xs", note.ok ? "text-success" : "text-danger")}>{note.text}</p>}
           <div className="flex gap-2">
             {dirty && (
-              <Button variant="primary" size="sm" onClick={saveCredentials} disabled={busy}>
+              <Button variant="primary" size="sm" onClick={saveCredentials} disabled={busy || invalid}>
                 Save & test
               </Button>
             )}

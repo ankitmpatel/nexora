@@ -6,7 +6,7 @@ import type { ProviderId } from "@/engine/types";
 import { getSetting } from "@/lib/settings";
 import { ProviderConfigError } from "./errors";
 import { isProviderEnabled } from "./catalog";
-import { providerLabel } from "./models";
+import { credentialProblem, providerLabel } from "./models";
 
 export { ProviderConfigError };
 
@@ -27,6 +27,8 @@ export function getChatModel(spec: ModelSpec): BaseChatModel {
     case "anthropic": {
       const apiKey = getSetting("anthropic_api_key");
       if (!apiKey) throw new ProviderConfigError("Anthropic API key is not set (Settings → Anthropic API key).");
+      const problem = credentialProblem("anthropic_api_key", apiKey);
+      if (problem) throw new ProviderConfigError(problem);
       return new ChatAnthropic({ model: spec.model, apiKey, maxTokens });
     }
     case "openai": {

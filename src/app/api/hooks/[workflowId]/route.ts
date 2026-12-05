@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
-import { HttpError, route } from "@/lib/api";
+import { HttpError, publicRoute } from "@/lib/api";
 import { getWorkflow } from "@/lib/repo";
 import { startRun } from "@/engine/run";
 
@@ -16,7 +16,7 @@ const safeEqual = (a: string, b: string) => {
  *   ?session=abc   memory session id
  * Header x-webhook-secret must match the trigger's secret when one is configured.
  */
-export const POST = route(async (req: NextRequest, ctx: RouteContext<"/api/hooks/[workflowId]">) => {
+export const POST = publicRoute(async (req: NextRequest, ctx: RouteContext<"/api/hooks/[workflowId]">) => {
   const { workflowId } = await ctx.params;
   const wf = getWorkflow(workflowId);
   const trigger = wf.graph.nodes.find((n) => n.type === "trigger");
@@ -45,4 +45,4 @@ export const POST = route(async (req: NextRequest, ctx: RouteContext<"/api/hooks
     return Response.json(outcome, { status: outcome.status === "succeeded" ? 200 : 500 });
   }
   return Response.json({ runId }, { status: 202 });
-});
+}, { sameOrigin: false });

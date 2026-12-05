@@ -129,6 +129,11 @@ export async function api<T = unknown>(url: string, init?: RequestInit & { json?
     body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && (data as { code?: string }).code === "unauthenticated" && typeof window !== "undefined") {
+    // Session expired or was revoked: sign in again and come back here. (A plain helper, so no router.)
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+  }
   if (!res.ok) {
     const err = new Error((data as { error?: string }).error ?? `Request failed (${res.status})`) as Error & { details?: unknown };
     err.details = (data as { details?: unknown }).details;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { AlertCircle, ArrowUp, Check, ChevronDown, ChevronRight, Loader2, Redo2, Settings2, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
 import type { WorkflowGraph } from "@/engine/types";
@@ -9,6 +9,7 @@ import { api, cn } from "@/components/ui";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PROVIDERS } from "@/lib/llm/models";
 import { toGraph, useEditor, type FlowNode } from "./store";
+import { clearAssistantPrompt, peekAssistantPrompt } from "./assistantHandoff";
 
 interface Snapshot {
   graph: WorkflowGraph;
@@ -192,6 +193,20 @@ export function ChatDock() {
       }
     }
   };
+
+  // A workflow created with "Describe with AI" arrives with a queued request: open and start building.
+  const startQueued = useEffectEvent((prompt: string) => {
+    clearAssistantPrompt(workflowId);
+    setOpen(true);
+    void send(prompt);
+  });
+  useEffect(() => {
+    const prompt = workflowId ? peekAssistantPrompt(workflowId) : null;
+    if (!prompt) return;
+    // Deferred so React Strict Mode's mount/unmount/mount in dev sends it once, not twice.
+    const t = setTimeout(() => startQueued(prompt), 0);
+    return () => clearTimeout(t);
+  }, [workflowId]);
 
   const toggleUndo = (m: Msg) => {
     if (!m.before || !m.after) return;

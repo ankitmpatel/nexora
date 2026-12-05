@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "auth:reset-link": "tsx scripts/auth-reset-link.ts"
   },
   "dependencies": {
     "@langchain/anthropic": "^1.6.6",
@@ -28,6 +29,7 @@
     "nanoid": "^6.0.2",
     "next": "16.4.6",
     "node-cron": "^4.6.0",
+    "nodemailer": "^10.6.3",
     "quickjs-emscripten": "^0.32.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

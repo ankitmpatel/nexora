@@ -43,7 +43,7 @@ export const runs = sqliteTable(
     status: text("status", { enum: ["queued", "running", "succeeded", "failed", "cancelled"] })
       .notNull()
       .default("queued"),
-    trigger: text("trigger", { enum: ["manual", "webhook", "cron", "workflow"] })
+    trigger: text("trigger", { enum: ["manual", "webhook", "cron", "workflow", "api"] })
       .notNull()
       .default("manual"),
     sessionId: text("session_id"),
@@ -201,6 +201,75 @@ export const llmModels = sqliteTable(
   (t) => [primaryKey({ columns: [t.provider, t.model] })],
 );
 
+/** People who can sign in. Emails are stored lowercased. The first account (created on /setup) is an admin. */
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull().default(""),
+  /** scrypt hash, see src/lib/auth/password.ts. */
+  passwordHash: text("password_hash").notNull(),
+  role: text("role", { enum: ["admin", "member"] }).notNull().default("member"),
+  lastLoginAt: integer("last_login_at"),
+  createdAt: integer("created_at").notNull().$defaultFn(now),
+  updatedAt: integer("updated_at").notNull().$defaultFn(now),
+});
+
+/** Sign-in sessions. `id` is the SHA-256 of the cookie token, so a leaked database cannot be replayed as cookies. */
+export const authSessions = sqliteTable(
+  "auth_sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userAgent: text("user_agent").notNull().default(""),
+    expiresAt: integer("expires_at").notNull(),
+    lastSeenAt: integer("last_seen_at").notNull().$defaultFn(now),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [index("auth_sessions_user_idx").on(t.userId)],
+);
+
+/** One-time password reset links. `id` is the SHA-256 of the token in the link. */
+export const passwordResets = sqliteTable(
+  "password_resets",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: integer("expires_at").notNull(),
+    usedAt: integer("used_at"),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [index("password_resets_user_idx").on(t.userId)],
+);
+
+/**
+ * API keys for calling workflows from scripts (`Authorization: Bearer af_…`). A key acts for its owner,
+ * only on the run endpoints, and optionally only for some workflows. `hash` is the SHA-256 of the key;
+ * the key itself is shown once, when created.
+ */
+export const apiKeys = sqliteTable(
+  "api_keys",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** The key's first characters, to recognise it in lists. */
+    prefix: text("prefix").notNull(),
+    hash: text("hash").notNull().unique(),
+    /** Null = every workflow. */
+    workflowIds: text("workflow_ids_json", { mode: "json" }).$type<string[] | null>(),
+    expiresAt: integer("expires_at"),
+    lastUsedAt: integer("last_used_at"),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [index("api_keys_user_idx").on(t.userId)],
+);
+
 export type Agent = typeof agents.$inferSelect;
 export type Workflow = typeof workflows.$inferSelect;
 export type Run = typeof runs.$inferSelect;
@@ -210,3 +279,6 @@ export type KbDocument = typeof kbDocuments.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type McpServer = typeof mcpServers.$inferSelect;
 export type LlmModel = typeof llmModels.$inferSelect;
+export type User = typeof users.$inferSelect;
+export type AuthSession = typeof authSessions.$inferSelect;
+export type ApiKey = typeof apiKeys.$inferSelect;
