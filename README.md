@@ -1,6 +1,48 @@
-# Nexora
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/nexora-logo-dark.png">
+    <img src="docs/assets/nexora-logo.png" alt="Nexora" width="480">
+  </picture>
+</p>
 
-A local, single-user app for building AI agents out of visual workflows. Built with Next.js 16, SQLite, LangChain.js, and LangGraph.js.
+<h3 align="center">Draw the workflow. Ship the agent.</h3>
+
+<p align="center">
+  Nexora is a self-hosted, visual builder for AI agents.<br>
+  Sketch the flow on a canvas, run it on LangGraph, and see every token, trace and dollar it spends.
+</p>
+
+<p align="center">
+  <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white">
+  <img alt="LangGraph.js" src="https://img.shields.io/badge/LangGraph.js-powered-2563EB">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-self--hosted-8B2CF5?logo=sqlite&logoColor=white">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-ready-06B6D4">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#node-types">Node types</a> ·
+  <a href="#workflow-assistant">Workflow assistant</a> ·
+  <a href="#observability-tokens-cost-traces-and-audit">Observability</a> ·
+  <a href="#mcp-tools">MCP tools</a> ·
+  <a href="#architecture">Architecture</a>
+</p>
+
+---
+
+## Why Nexora
+
+- **Draw it, don't wire it.** Workflows are graphs on a canvas. Each run compiles to a LangGraph `StateGraph`, so you get parallel branches, conditional routing, loops and streaming without writing the plumbing.
+- **Describe it, and it builds itself.** Tell the workflow assistant *"classify support emails and draft replies for the urgent ones"* and watch the nodes appear. Every change is checked and can be undone.
+- **Every model, one canvas.** Use Anthropic, OpenAI or any OpenAI-compatible API, and Ollama, side by side in the same workflow.
+- **Plugs into everything.** MCP servers (including Gmail and Google Drive), HTTP, webhooks, cron, knowledge bases, and other workflows called as tools.
+- **Know what every run costs.** Tokens and USD per step and per run, a full trace waterfall, and an append-only audit log that shows if any event was changed.
+- **Your server, your data.** One Next.js app and two SQLite files. Add your team with sign-in, roles and API keys.
+
+## What's inside
+
+Built with Next.js 16, SQLite, LangChain.js, and LangGraph.js.
 
 - **Agents** have a default model, default instructions, memory sessions, and any number of **workflows**.
 - **Workflows** are graphs you draw on a React Flow canvas. Each run compiles the graph into a LangGraph `StateGraph`, which gives you parallel branches, conditional routing, loops (bounded by a recursion limit), and streaming.
@@ -149,3 +191,10 @@ The editor, validation, templating, run logging, streaming, and the workflow ass
 - Current Claude models reject sampling parameters, so the temperature setting only applies to OpenAI and Ollama. The default model is `claude-opus-5-5`.
 - `package.json` → `allowScripts` approves the native build scripts for `better-sqlite3` and `esbuild` (npm 11 blocks install scripts by default).
 - Every page and API route needs a sign-in (see [Authentication](#authentication)). Only admins can add, change or sign in to MCP servers, because stdio servers run commands on the host; members can use existing servers in Agent nodes. If you open the app beyond localhost, serve it over HTTPS and set **App URL**.
+
+---
+
+<p align="center">
+  <img src="src/app/icon.svg" alt="" width="28"><br>
+  <b>Nexora</b>: draw it, run it, know what it cost.
+</p>
