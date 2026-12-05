@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db/client";
-import { HttpError, notFound, readJson, route } from "@/lib/api";
+import { HttpError, notFound, readJson, requireAdmin, route } from "@/lib/api";
 import { closeMcpServer, getMcpServer, listMcpServers, mergeOAuth, mergeSecrets, publicServer } from "@/lib/mcp";
 import { McpServerInput } from "../schema";
 
@@ -16,6 +16,7 @@ const load = async (ctx: Ctx) => {
 export const GET = route(async (_req: NextRequest, ctx: Ctx) => publicServer(await load(ctx)));
 
 export const PUT = route(async (req: NextRequest, ctx: Ctx) => {
+  requireAdmin(req);
   const prev = await load(ctx);
   const body = McpServerInput.parse(await readJson(req));
   if (listMcpServers().some((s) => s.name === body.name && s.id !== prev.id)) throw new HttpError(409, `An MCP server named "${body.name}" already exists`);
@@ -34,7 +35,8 @@ export const PUT = route(async (req: NextRequest, ctx: Ctx) => {
   return publicServer(getMcpServer(prev.id)!);
 });
 
-export const DELETE = route(async (_req: NextRequest, ctx: Ctx) => {
+export const DELETE = route(async (req: NextRequest, ctx: Ctx) => {
+  requireAdmin(req);
   const s = await load(ctx);
   await closeMcpServer(s.id);
   db.delete(schema.mcpServers).where(eq(schema.mcpServers.id, s.id)).run();

@@ -140,7 +140,8 @@ function toInput(s: PublicMcpServer) {
   };
 }
 
-export function McpView({ initial }: { initial: PublicMcpServer[] }) {
+/** `canManage` (admins): add, edit, import, sign in. Members can see servers and test them. */
+export function McpView({ initial, canManage }: { initial: PublicMcpServer[]; canManage: boolean }) {
   const [servers, setServers] = useState(initial);
   const [editing, setEditing] = useState<PublicMcpServer | "new" | GooglePreset | null>(null);
   const [importing, setImporting] = useState(false);
@@ -205,26 +206,36 @@ export function McpView({ initial }: { initial: PublicMcpServer[] }) {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 px-6 py-6">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => setEditing("new")}>
-          <Plus size={14} /> Add MCP server
-        </Button>
-        <Button onClick={() => setEditing("gmail")}>
-          <Mail size={14} /> Add Gmail (Google)
-        </Button>
-        <Button onClick={() => setEditing("drive")}>
-          <HardDrive size={14} /> Add Google Drive
-        </Button>
-        <Button onClick={() => setImporting(true)}>
-          <Upload size={14} /> Import JSON
-        </Button>
-      </div>
+      {canManage ? (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" onClick={() => setEditing("new")}>
+            <Plus size={14} /> Add MCP server
+          </Button>
+          <Button onClick={() => setEditing("gmail")}>
+            <Mail size={14} /> Add Gmail (Google)
+          </Button>
+          <Button onClick={() => setEditing("drive")}>
+            <HardDrive size={14} /> Add Google Drive
+          </Button>
+          <Button onClick={() => setImporting(true)}>
+            <Upload size={14} /> Import JSON
+          </Button>
+        </div>
+      ) : (
+        <p className="text-sm text-muted">Only admins can add, change or sign in to MCP servers, because stdio servers run commands on this machine. You can use these servers in Agent nodes and test them.</p>
+      )}
 
       {notice && <div className={cn("rounded-md px-3 py-2 text-sm", notice.ok ? "bg-success/10 text-success" : "bg-danger/10 text-danger")}>{notice.text}</div>}
 
       {servers.length === 0 && (
         <EmptyState icon={<Plug size={22} />} title="No MCP servers yet">
-          Add a server by command (stdio) or URL (HTTP), or paste the <code className="font-mono">mcpServers</code> JSON from Claude Desktop, Claude Code, or Cursor. Then pick it in an Agent node.
+          {canManage ? (
+            <>
+              Add a server by command (stdio) or URL (HTTP), or paste the <code className="font-mono">mcpServers</code> JSON from Claude Desktop, Claude Code, or Cursor. Then pick it in an Agent node.
+            </>
+          ) : (
+            "Ask an admin to add one."
+          )}
         </EmptyState>
       )}
 
@@ -233,6 +244,7 @@ export function McpView({ initial }: { initial: PublicMcpServer[] }) {
           key={s.id}
           server={s}
           testing={!!testing[s.id]}
+          canManage={canManage}
           onTest={() => test(s.id)}
           onEdit={() => setEditing(s)}
           onToggle={() => toggle(s)}
@@ -272,6 +284,7 @@ export function McpView({ initial }: { initial: PublicMcpServer[] }) {
 function ServerCard({
   server: s,
   testing,
+  canManage,
   onTest,
   onEdit,
   onToggle,
@@ -281,6 +294,7 @@ function ServerCard({
 }: {
   server: PublicMcpServer;
   testing: boolean;
+  canManage: boolean;
   onTest: () => void;
   onEdit: () => void;
   onToggle: () => void;
@@ -334,7 +348,8 @@ function ServerCard({
           {s.lastError && !testing && <div className="mt-2 rounded-md bg-danger/10 px-2.5 py-1.5 text-xs text-danger">{s.lastError}</div>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {oauth &&
+          {canManage &&
+            oauth &&
             (oauth.connected ? (
               <Button size="sm" variant="ghost" onClick={onDisconnect} title="Forget the stored tokens">
                 <LogOut size={13} /> Sign out
@@ -347,15 +362,19 @@ function ServerCard({
           <Button size="sm" onClick={onTest} disabled={testing || !s.enabled || needsSignIn}>
             <RefreshCw size={13} /> Test
           </Button>
-          <Button size="sm" variant="ghost" onClick={onToggle}>
-            {s.enabled ? "Disable" : "Enable"}
-          </Button>
-          <button onClick={onEdit} className="rounded p-1.5 text-muted hover:bg-surface-2 hover:text-fg" aria-label={`Edit ${s.name}`}>
-            <Pencil size={14} />
-          </button>
-          <button onClick={onDelete} className="rounded p-1.5 text-muted hover:bg-surface-2 hover:text-danger" aria-label={`Delete ${s.name}`}>
-            <Trash2 size={14} />
-          </button>
+          {canManage && (
+            <>
+              <Button size="sm" variant="ghost" onClick={onToggle}>
+                {s.enabled ? "Disable" : "Enable"}
+              </Button>
+              <button onClick={onEdit} className="rounded p-1.5 text-muted hover:bg-surface-2 hover:text-fg" aria-label={`Edit ${s.name}`}>
+                <Pencil size={14} />
+              </button>
+              <button onClick={onDelete} className="rounded p-1.5 text-muted hover:bg-surface-2 hover:text-danger" aria-label={`Delete ${s.name}`}>
+                <Trash2 size={14} />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {tools.length > 0 && (

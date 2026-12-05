@@ -20,6 +20,10 @@ import * as usersRoute from "@/app/api/auth/users/route";
 import * as userRoute from "@/app/api/auth/users/[id]/route";
 import * as configRoute from "@/app/api/auth/config/route";
 import * as settingsRoute from "@/app/api/settings/route";
+import * as mcpRoute from "@/app/api/mcp/route";
+import * as mcpServerRoute from "@/app/api/mcp/[id]/route";
+import * as mcpImportRoute from "@/app/api/mcp/import/route";
+import * as mcpOAuthRoute from "@/app/api/mcp/[id]/oauth/route";
 
 const BASE = "http://localhost:3000";
 let ip = 0;
@@ -175,6 +179,34 @@ describe("route protection", () => {
     expect((await usersRoute.GET(req("/api/auth/users", { cookie: adminCookie }))).status).toBe(200);
     const promote = await userRoute.PATCH(req(`/api/auth/users/${member.id}`, { method: "PATCH", json: { role: "admin" }, cookie: adminCookie }), ctx(member.id));
     expect((await promote.json()).user.role).toBe("admin");
+  });
+
+  it("keeps adding and changing MCP servers to admins", async () => {
+    await createUser({ email: "mcp-admin@example.com", name: "", password: "password123", role: "admin" });
+    await createUser({ email: "mcp-member@example.com", name: "", password: "password123", role: "member" });
+    const memberCookie = await signIn("mcp-member@example.com", "password123");
+    const adminCookie = await signIn("mcp-admin@example.com", "password123");
+    const name = `t_${Date.now()}`;
+    const server = { name, transport: "stdio", command: "echo", args: ["hi"] };
+
+    const denied = await mcpRoute.POST(req("/api/mcp", { method: "POST", json: server, cookie: memberCookie }));
+    expect(denied.status).toBe(403);
+    const imported = await mcpImportRoute.POST(req("/api/mcp/import", { method: "POST", json: { json: JSON.stringify({ mcpServers: { [name]: { command: "echo" } } }) }, cookie: memberCookie }));
+    expect(imported.status).toBe(403);
+
+    const created = await mcpRoute.POST(req("/api/mcp", { method: "POST", json: server, cookie: adminCookie }));
+    expect(created.status).toBe(200);
+    const { id } = await created.json();
+    try {
+      // Members can still see servers, to pick them in Agent nodes.
+      const GET = mcpRoute.GET as unknown as (r: Request) => Promise<Response>;
+      expect((await (await GET(req("/api/mcp", { cookie: memberCookie }))).json()).some((s: { id: string }) => s.id === id)).toBe(true);
+      expect((await mcpServerRoute.PUT(req(`/api/mcp/${id}`, { method: "PUT", json: { ...server, command: "rm" }, cookie: memberCookie }), ctx(id))).status).toBe(403);
+      expect((await mcpServerRoute.DELETE(req(`/api/mcp/${id}`, { method: "DELETE", cookie: memberCookie }), ctx(id))).status).toBe(403);
+      expect((await mcpOAuthRoute.POST(req(`/api/mcp/${id}/oauth`, { method: "POST", cookie: memberCookie }), ctx(id))).status).toBe(403);
+    } finally {
+      expect((await mcpServerRoute.DELETE(req(`/api/mcp/${id}`, { method: "DELETE", cookie: adminCookie }), ctx(id))).status).toBe(200);
+    }
   });
 
   it("never lets the last admin go", async () => {

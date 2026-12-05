@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
-import { HttpError, readJson, route } from "@/lib/api";
+import { HttpError, readJson, requireAdmin, route } from "@/lib/api";
 import { listMcpServers, mergeOAuth, parseMcpJson } from "@/lib/mcp";
 import { McpServerInput } from "../schema";
 
 /** Import servers from a Claude Desktop / Cursor style `mcpServers` JSON. Existing names are skipped. */
 export const POST = route(async (req: Request) => {
+  requireAdmin(req);
   const { json } = z.object({ json: z.string().min(2).max(100_000) }).parse(await readJson(req));
   let parsed: unknown;
   try {

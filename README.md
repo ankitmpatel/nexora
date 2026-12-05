@@ -26,7 +26,7 @@ Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph 
 
 Every page and API route needs a signed-in user, except the sign-in pages and webhook triggers (`/api/hooks/*`, which use their own secret).
 
-- **First run:** `/setup` creates the first account, an **admin**, and closes once any account exists. There is no public sign-up: admins add people in **Settings → Security → Users** as *member* (uses the app) or *admin* (also manages users and sign-in settings). All accounts share the same agents, workflows and settings.
+- **First run:** `/setup` creates the first account, an **admin**, and closes once any account exists. There is no public sign-up: admins add people in **Settings → Security → Users** as *member* (uses the app) or *admin* (also manages users, sign-in settings and MCP servers). All accounts share the same agents, workflows and settings.
 - **Sessions:** passwords are hashed with scrypt; the `af_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Sessions live in `data/app.db` (only a SHA-256 of the token is stored), slide while in use, and can be signed out from Settings. Changing or resetting a password signs out the account's other sessions. Cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests are rejected, and sign-in and reset requests are rate limited.
 - **Forgot password:** `/forgot-password` emails a one-time link that expires in 60 minutes. The reply is the same whether or not the email has an account. Without SMTP set up, the link is written to the server log. Admins can also create a link for anyone in Settings → Security → Users, and if you're locked out entirely, run `npm run auth:reset-link -- you@example.com`.
 - **Configuration** (Settings → Security → Sign-in settings, admins only; env vars are fallbacks):
@@ -85,7 +85,7 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 
 ## MCP tools
 
-Add Model Context Protocol servers on the **MCP** page, either by command (stdio, e.g. `npx -y @modelcontextprotocol/server-filesystem ~/notes`) or by URL (Streamable HTTP, falling back to SSE). You can also paste the `mcpServers` JSON from Claude Desktop, Claude Code, or Cursor. Then tick the server in an Agent node's **MCP servers** field. Each of its tools becomes available as `<server>_<tool>`, and the optional **Only these MCP tools** field narrows the list.
+Add Model Context Protocol servers on the **MCP** page, either by command (stdio, e.g. `npx -y @modelcontextprotocol/server-filesystem ~/notes`) or by URL (Streamable HTTP, falling back to SSE). You can also paste the `mcpServers` JSON from Claude Desktop, Claude Code, or Cursor. Only admins can add, edit, import or sign in to servers. Anyone can then tick a server in an Agent node's **MCP servers** field. Each of its tools becomes available as `<server>_<tool>`, and the optional **Only these MCP tools** field narrows the list.
 
 - Connections are made through `@langchain/mcp-adapters` and reused across runs, so stdio servers stay running. Editing a server reconnects it.
 - stdio servers run as your user, with `PATH`/`HOME` plus the env vars you set. Only add servers you trust.
@@ -133,4 +133,4 @@ The editor, validation, templating, run logging, streaming, and the workflow ass
 
 - Current Claude models reject sampling parameters, so the temperature setting only applies to OpenAI and Ollama. The default model is `claude-opus-5-5`.
 - `package.json` → `allowScripts` approves the native build scripts for `better-sqlite3` and `esbuild` (npm 11 blocks install scripts by default).
-- Every page and API route needs a sign-in (see [Authentication](#authentication)), but any signed-in user, members included, can add stdio MCP servers, which run commands on the host. Only give accounts to people you'd trust with a shell on that machine. If you open the app beyond localhost, serve it over HTTPS and set **App URL**.
+- Every page and API route needs a sign-in (see [Authentication](#authentication)). Only admins can add, change or sign in to MCP servers, because stdio servers run commands on the host; members can use existing servers in Agent nodes. If you open the app beyond localhost, serve it over HTTPS and set **App URL**.

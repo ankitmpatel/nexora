@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { HttpError, notFound, route } from "@/lib/api";
+import { HttpError, notFound, requireAdmin, route } from "@/lib/api";
 import { closeMcpServer, getMcpServer, publicServer } from "@/lib/mcp";
 import { disconnect, startAuthorization } from "@/lib/mcpOAuth";
 
@@ -10,6 +10,7 @@ const redirectUriFor = (req: NextRequest) => `${req.nextUrl.origin}/api/mcp/oaut
 
 /** Start sign-in: returns the authorization URL to open in a browser window. */
 export const POST = route(async (req: NextRequest, ctx: Ctx) => {
+  requireAdmin(req); // the signed-in account is shared by every workflow
   const s = getMcpServer((await ctx.params).id);
   if (!s) throw notFound("MCP server not found");
   if (s.auth !== "oauth") throw new HttpError(400, "OAuth is not enabled for this server");
@@ -17,7 +18,8 @@ export const POST = route(async (req: NextRequest, ctx: Ctx) => {
 });
 
 /** Sign out: forget the stored tokens. */
-export const DELETE = route(async (_req: NextRequest, ctx: Ctx) => {
+export const DELETE = route(async (req: NextRequest, ctx: Ctx) => {
+  requireAdmin(req);
   const s = getMcpServer((await ctx.params).id);
   if (!s) throw notFound("MCP server not found");
   disconnect(s);
