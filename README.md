@@ -40,6 +40,23 @@
 - **Know what every run costs.** Tokens and USD per step and per run, a full trace waterfall, and an append-only audit log that shows if any event was changed.
 - **Your server, your data.** One Next.js app and two SQLite files. Add your team with sign-in, roles and API keys.
 
+## See it in action
+
+<p align="center">
+  <img src="docs/assets/screenshots/support-triage-workflow.png" alt="The Support triage workflow in the Nexora editor: a trigger feeds an LLM yes/no condition that routes to an escalation note or a friendly reply, with the condition's settings open on the right" width="800"><br>
+  <sub><b>Draw it.</b> The <i>Support triage</i> starter workflow: an LLM decides whether a message is urgent and routes it to an escalation note or a friendly reply.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/ai-workflow-assistant.png" alt="The workflow assistant panel open over the canvas, with suggested requests and a prompt asking it to add a translation step" width="800"><br>
+  <sub><b>Describe it.</b> Ask the workflow assistant for a change in plain English and it edits the canvas for you. Every turn can be undone.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/login.png" alt="The Nexora sign-in page" width="560"><br>
+  <sub><b>Own it.</b> Self-hosted, with sign-in, admin and member roles, and API keys for scripts.</sub>
+</p>
+
 ## What's inside
 
 Built with Next.js 16, SQLite, LangChain.js, and LangGraph.js.
