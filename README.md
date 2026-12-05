@@ -1,4 +1,4 @@
-# AgentFlow
+# Nexora
 
 A local, single-user app for building AI agents out of visual workflows. Built with Next.js 16, SQLite, LangChain.js, and LangGraph.js.
 

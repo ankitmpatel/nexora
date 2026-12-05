@@ -82,7 +82,7 @@ export async function startAuthorization(s: McpServer, redirectUri: string): Pro
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
-        client_name: "AgentFlow",
+        client_name: "Nexora",
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],

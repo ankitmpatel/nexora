@@ -7,14 +7,14 @@ import { ResetForm } from "@/components/auth/forms";
 
 export const dynamic = "force-dynamic";
 // The token is in the URL: don't leak it to other sites through the Referer header.
-export const metadata: Metadata = { title: "Choose a new password · AgentFlow", referrer: "no-referrer" };
+export const metadata: Metadata = { title: "Choose a new password", referrer: "no-referrer" };
 
 export default async function ResetPasswordPage({ searchParams }: PageProps<"/reset-password">) {
   const { token } = await searchParams;
   const t = typeof token === "string" ? token : "";
   const info = t ? inspectResetToken(t) : null;
   const back = (
-    <Link href="/login" className="text-accent hover:underline">
+    <Link href="/login" className="text-accent-ink hover:underline">
       Back to sign in
     </Link>
   );

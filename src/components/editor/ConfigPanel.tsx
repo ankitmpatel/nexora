@@ -109,7 +109,7 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
         <p className="mt-1.5 text-xs text-muted">{meta.description}</p>
         {notes && (
           <div className="mt-2 flex gap-1.5 rounded-md border border-accent/30 bg-accent-soft/40 px-2 py-1.5 text-xs leading-relaxed">
-            <StickyNote size={13} className="mt-0.5 shrink-0 text-accent" />
+            <StickyNote size={13} className="mt-0.5 shrink-0 text-accent-ink" />
             <span className="min-w-0 whitespace-pre-wrap break-words">{notes}</span>
           </div>
         )}
@@ -240,7 +240,7 @@ function VarChip({ children, onClick }: { children: React.ReactNode; onClick: ()
       type="button"
       onMouseDown={(e) => e.preventDefault()} // keep focus/selection in the field
       onClick={onClick}
-      className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10.5px] text-accent hover:opacity-80"
+      className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10.5px] text-accent-ink hover:opacity-80"
     >
       {children}
     </button>
@@ -358,7 +358,7 @@ function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; v
             {lookups.mcpServers.length === 0 && (
               <p className="text-xs text-muted">
                 No MCP servers yet.{" "}
-                <a href="/mcp" target="_blank" className="text-accent hover:underline">
+                <a href="/mcp" target="_blank" className="text-accent-ink hover:underline">
                   Add one
                 </a>
               </p>

@@ -32,12 +32,12 @@ const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<":
 
 export function passwordResetEmail(name: string, link: string, minutes: number) {
   const hi = name ? `Hi ${name},` : "Hi,";
-  const text = `${hi}\n\nSomeone asked to reset the password for your AgentFlow account. Open this link to choose a new one:\n\n${link}\n\nThe link works once and expires in ${minutes} minutes. If you didn't ask for this, you can ignore this email; your password won't change.`;
+  const text = `${hi}\n\nSomeone asked to reset the password for your Nexora account. Open this link to choose a new one:\n\n${link}\n\nThe link works once and expires in ${minutes} minutes. If you didn't ask for this, you can ignore this email; your password won't change.`;
   const html = `<div style="font:15px/1.5 system-ui,sans-serif;max-width:480px">
 <p>${escape(hi)}</p>
-<p>Someone asked to reset the password for your AgentFlow account. Click the button to choose a new one.</p>
-<p><a href="${escape(link)}" style="display:inline-block;background:#4f46e5;color:#fff;padding:8px 16px;border-radius:6px;text-decoration:none">Reset password</a></p>
-<p style="color:#6b6b76;font-size:13px">Or paste this link into your browser: ${escape(link)}<br>It works once and expires in ${minutes} minutes. If you didn't ask for this, ignore this email; your password won't change.</p>
+<p>Someone asked to reset the password for your Nexora account. Click the button to choose a new one.</p>
+<p><a href="${escape(link)}" style="display:inline-block;background:#7c3aed;color:#fff;padding:8px 16px;border-radius:6px;text-decoration:none">Reset password</a></p>
+<p style="color:#64748b;font-size:13px">Or paste this link into your browser: ${escape(link)}<br>It works once and expires in ${minutes} minutes. If you didn't ask for this, ignore this email; your password won't change.</p>
 </div>`;
-  return { subject: "Reset your AgentFlow password", text, html };
+  return { subject: "Reset your Nexora password", text, html };
 }

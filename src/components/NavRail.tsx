@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, BookOpen, LogOut, Plug, Settings, Workflow } from "lucide-react";
+import { Bot, BookOpen, LogOut, Plug, Settings } from "lucide-react";
+import { LogoMark } from "./Logo";
 import { api, cn } from "./ui";
 
 const ITEMS = [
@@ -25,8 +26,8 @@ export function NavRail({ user }: { user: { name: string; email: string } }) {
   };
   return (
     <nav className="flex w-16 shrink-0 flex-col items-center gap-1 border-r border-border bg-surface py-3">
-      <Link href="/" className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-fg" aria-label="AgentFlow home">
-        <Workflow size={18} />
+      <Link href="/" className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl transition-colors hover:bg-surface-2" aria-label="Nexora home" title="Nexora">
+        <LogoMark size={30} />
       </Link>
       {ITEMS.map(({ href, label, icon: Icon, match }) => {
         const active = match(pathname);
@@ -35,8 +36,10 @@ export function NavRail({ user }: { user: { name: string; email: string } }) {
             key={href}
             href={href}
             className={cn(
-              "flex w-14 flex-col items-center gap-0.5 rounded-lg py-2 text-[10px] font-medium transition-colors",
-              active ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
+              "relative flex w-14 flex-col items-center gap-0.5 rounded-lg py-2 text-[10px] font-medium transition-colors",
+              active
+                ? "bg-accent-soft text-accent-ink before:absolute before:top-2 before:bottom-2 before:-left-1 before:w-0.5 before:rounded-full before:bg-brand-gradient"
+                : "text-muted hover:bg-surface-2 hover:text-fg",
             )}
           >
             <Icon size={18} />
@@ -49,7 +52,7 @@ export function NavRail({ user }: { user: { name: string; email: string } }) {
           href="/settings#security"
           title={`${user.name || user.email}\n${user.email}`}
           aria-label="Your account"
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg hover:ring-2 hover:ring-accent/40"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg ring-1 ring-border-strong hover:ring-2 hover:ring-accent"
         >
           {initials(user.name, user.email)}
         </Link>

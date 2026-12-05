@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="nx-l" x1="0" y1="9" x2="0" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B0FC4"/>
+      <stop offset="1" stop-color="#A833F5"/>
+    </linearGradient>
+    <linearGradient id="nx-r" x1="0" y1="5" x2="0" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#06E6F7"/>
+      <stop offset="1" stop-color="#0A2FB8"/>
+    </linearGradient>
+    <linearGradient id="nx-d" x1="8" y1="12" x2="40" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B2CF5"/>
+      <stop offset=".55" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#06E6F7"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="9" width="11" height="32" rx="5.5" fill="url(#nx-l)"/>
+  <rect x="32" y="5" width="11" height="32" rx="5.5" fill="url(#nx-r)"/>
+  <path d="M10.5 14.5 37.5 31.5" stroke="url(#nx-d)" stroke-width="11" stroke-linecap="round"/>
+</svg>

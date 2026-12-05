@@ -6,12 +6,12 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { SetupForm } from "@/components/auth/forms";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Set up · AgentFlow" };
+export const metadata: Metadata = { title: "Set up" };
 
 export default function SetupPage() {
   if (countUsers() > 0) redirect("/login");
   return (
-    <AuthShell title="Welcome to AgentFlow" description="Create the admin account. You can add more people later in Settings → Security.">
+    <AuthShell title="Welcome to Nexora" description="Create the admin account. You can add more people later in Settings → Security.">
       <SetupForm minLength={getAuthConfig().passwordMinLength} />
     </AuthShell>
   );

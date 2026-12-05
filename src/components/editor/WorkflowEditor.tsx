@@ -339,7 +339,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
               >
                 <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} />
                 <Controls showInteractive={false} />
-                <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-md !border !border-border" style={{ width: 150, height: 96 }} />
+                <MiniMap pannable zoomable nodeColor={(n) => NODE_META_MAP[n.type ?? ""]?.color ?? "#888"} className="!rounded-lg !border !border-border" style={{ width: 150, height: 96 }} />
             </ReactFlow>
             <ChatDock />
           </div>

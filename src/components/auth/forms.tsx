@@ -76,7 +76,7 @@ export function LoginForm({ next }: { next: string }) {
       <Field
         label="Password"
         hint={
-          <Link href="/forgot-password" className="text-accent hover:underline">
+          <Link href="/forgot-password" className="text-accent-ink hover:underline">
             Forgot password?
           </Link>
         }

@@ -7,7 +7,7 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/forms";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Sign in · AgentFlow" };
+export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const { next } = await searchParams;
@@ -15,7 +15,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   if (await getCurrentUser()) redirect(target);
   if (countUsers() === 0) redirect("/setup");
   return (
-    <AuthShell title="Sign in to AgentFlow">
+    <AuthShell title="Sign in to Nexora">
       <LoginForm next={target} />
     </AuthShell>
   );

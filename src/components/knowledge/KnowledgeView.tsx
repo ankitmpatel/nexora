@@ -179,7 +179,7 @@ function KbDetail({ kbId, onChange, onDeleted }: { kbId: string; onChange: () =>
               {EMBEDDING_PROVIDERS.find((p) => p.id === data.kb.embeddingProvider)?.label ?? data.kb.embeddingProvider} / {data.kb.embeddingModel}
             </Badge>
             <Badge>id: {data.kb.id}</Badge>
-            <button className="text-xs text-accent hover:underline" onClick={() => setEditingEmb((v) => !v)}>
+            <button className="text-xs text-accent-ink hover:underline" onClick={() => setEditingEmb((v) => !v)}>
               {editingEmb ? "Cancel" : "Change embeddings"}
             </button>
           </div>

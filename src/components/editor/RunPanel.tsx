@@ -121,7 +121,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
             {run.log.map((l, i) => (
               <div key={i} className={cn("flex gap-2 rounded px-1.5 py-0.5", l.kind === "error" && "text-danger", l.kind === "warn" && "text-warning", l.kind === "done" && "text-success")}>
                 <span className="shrink-0 text-muted">{new Date(l.at).toLocaleTimeString([], { hour12: false })}</span>
-                {l.kind === "tool" && <Wrench size={11} className="mt-0.5 shrink-0 text-accent" />}
+                {l.kind === "tool" && <Wrench size={11} className="mt-0.5 shrink-0 text-accent-ink" />}
                 {l.nodeId && <span className="shrink-0 font-semibold">{label(l.nodeId)}</span>}
                 <span className="min-w-0 break-words">
                   {l.text}

@@ -236,7 +236,7 @@ export function ChatDock() {
         onClick={() => setOpen(true)}
         className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-sm text-fg shadow-lg transition hover:border-accent hover:shadow-xl"
       >
-        <Sparkles size={15} className="text-accent" />
+        <Sparkles size={15} className="text-accent-ink" />
         {working ? "Assistant is working…" : "Ask AI to build or change this workflow"}
         {working && <Loader2 size={13} className="animate-spin text-muted" />}
       </button>
@@ -251,7 +251,7 @@ export function ChatDock() {
       className="absolute bottom-4 left-1/2 z-10 flex max-h-[min(520px,55%)] w-[min(460px,calc(100%-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface text-fg shadow-2xl"
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Sparkles size={14} className="text-accent" />
+        <Sparkles size={14} className="text-accent-ink" />
         <span className="text-sm font-semibold">Workflow assistant</span>
         <button
           onClick={() => setShowModel((v) => !v)}

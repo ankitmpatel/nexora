@@ -21,11 +21,11 @@ export default async function AgentsPage() {
             {agents.map((a) => (
               <Link key={a.id} href={`/agents/${a.id}`} className="group rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent/60">
                 <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
                     <Bot size={18} />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate font-medium group-hover:text-accent">{a.name}</div>
+                    <div className="truncate font-medium group-hover:text-accent-ink">{a.name}</div>
                     <div className="line-clamp-2 text-sm text-muted">{a.description || "No description"}</div>
                   </div>
                 </div>

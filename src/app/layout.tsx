@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { NavRail } from "@/components/NavRail";
 import { getCurrentUser } from "@/lib/auth/dal";
@@ -8,8 +8,14 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "AgentFlow",
-  description: "Build AI agents with visual LangGraph workflows",
+  title: { default: "Nexora", template: "%s · Nexora" },
+  description: "Orchestrate Intelligence. Build AI agents with visual workflows.",
+  applicationName: "Nexora",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0b1020",
+  colorScheme: "dark",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {

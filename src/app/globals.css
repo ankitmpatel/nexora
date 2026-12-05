@@ -1,41 +1,42 @@
 @import "tailwindcss";
 
+/* Nexora brand: dark-first. Midnight Navy base, Electric Purple primary, Cyan for connections. */
 :root {
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --surface-2: #f2f2f4;
-  --border: #e4e4e8;
-  --border-strong: #d1d1d8;
-  --text: #18181b;
-  --text-muted: #6b6b76;
-  --accent: #4f46e5;
-  --accent-fg: #ffffff;
-  --accent-soft: #eef0ff;
-  --success: #16a34a;
-  --danger: #dc2626;
-  --warning: #d97706;
-  --canvas: #fafafa;
-  --canvas-dot: #d4d4d8;
-}
+  color-scheme: dark;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c0c0f;
-    --surface: #151519;
-    --surface-2: #1d1d23;
-    --border: #2a2a32;
-    --border-strong: #3a3a44;
-    --text: #ececf1;
-    --text-muted: #9a9aa6;
-    --accent: #818cf8;
-    --accent-fg: #0c0c0f;
-    --accent-soft: #23243a;
-    --success: #4ade80;
-    --danger: #f87171;
-    --warning: #fbbf24;
-    --canvas: #101014;
-    --canvas-dot: #2e2e36;
-  }
+  /* Brand */
+  --brand-purple: #7c3aed;
+  --brand-cyan: #06b6d4;
+  --brand-navy: #0b1020;
+  --brand-slate: #64748b;
+  --brand-white: #f8fafc;
+  --brand-gradient: linear-gradient(135deg, var(--brand-purple) 0%, #2563eb 55%, var(--brand-cyan) 100%);
+
+  /* Surfaces */
+  --bg: var(--brand-navy);
+  --surface: #10162a;
+  --surface-2: #172038;
+  --border: #1f2840;
+  --border-strong: #2e3955;
+
+  /* Text. Brand slate (#64748b) is ~4:1 on navy, under AA for small text, so muted text uses a lighter slate. */
+  --text: var(--brand-white);
+  --text-muted: #94a3b8;
+
+  /* Primary */
+  --accent: var(--brand-purple);
+  --accent-hover: #8b5cf6;
+  --accent-fg: var(--brand-white);
+  --accent-ink: #a78bfa; /* purple for text and icons on dark surfaces */
+  --accent-soft: #221b4a;
+
+  --highlight: var(--brand-cyan);
+  --success: #34d399;
+  --danger: #f87171;
+  --warning: #fbbf24;
+
+  --canvas: #090d1a;
+  --canvas-dot: #1c2440;
 }
 
 @theme inline {
@@ -46,14 +47,28 @@
   --color-border-strong: var(--border-strong);
   --color-fg: var(--text);
   --color-muted: var(--text-muted);
+  --color-slate: var(--brand-slate);
   --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
   --color-accent-fg: var(--accent-fg);
+  --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+  --color-highlight: var(--highlight);
   --color-success: var(--success);
   --color-danger: var(--danger);
   --color-warning: var(--warning);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+@utility bg-brand-gradient {
+  background-image: var(--brand-gradient);
+}
+@utility text-brand-gradient {
+  background-image: var(--brand-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
 }
 
 html,
@@ -72,24 +87,50 @@ body {
   border-color: var(--border);
 }
 
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* React Flow theming */
+/* React Flow theming: cyan, softly glowing connections */
 .react-flow {
   --xy-background-color: var(--canvas);
   --xy-background-pattern-dots-color-default: var(--canvas-dot);
-  --xy-edge-stroke-default: var(--border-strong);
-  --xy-edge-stroke-selected-default: var(--accent);
+  --xy-edge-stroke-default: color-mix(in srgb, var(--highlight) 60%, var(--border-strong));
+  --xy-edge-stroke-selected-default: var(--highlight);
   --xy-edge-stroke-width-default: 1.75;
-  --xy-connectionline-stroke-default: var(--accent);
+  --xy-connectionline-stroke-default: var(--highlight);
+  --xy-connectionline-stroke-width-default: 2;
   --xy-controls-button-background-color-default: var(--surface);
   --xy-controls-button-background-color-hover-default: var(--surface-2);
   --xy-controls-button-color-default: var(--text);
+  --xy-controls-button-color-hover-default: var(--text);
   --xy-controls-button-border-color-default: var(--border);
   --xy-minimap-background-color-default: var(--surface);
+  --xy-minimap-mask-background-color-default: color-mix(in srgb, var(--bg) 70%, transparent);
   --xy-attribution-background-color-default: transparent;
+}
+.react-flow__edge-path,
+.react-flow__connection-path {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--highlight) 40%, transparent));
+}
+.react-flow__edge.selected .react-flow__edge-path,
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--highlight);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) 75%, transparent));
 }
 /* Our "output" node type collides with React Flow's built-in output node styles (150px, border, padding). */
 .react-flow__node.react-flow__node-output,
@@ -111,20 +152,26 @@ body {
   border: 2px solid var(--surface);
   background: var(--border-strong);
 }
-.react-flow__handle:hover {
-  background: var(--accent);
+.react-flow__handle:hover,
+.react-flow__handle.connectingfrom,
+.react-flow__handle.valid {
+  background: var(--highlight);
+  box-shadow: 0 0 8px var(--highlight);
 }
-.react-flow__edge.animated path {
-  stroke: var(--accent);
+/* Edges carrying a live run */
+.react-flow__edge.animated .react-flow__edge-path {
+  stroke: var(--highlight);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) 80%, transparent));
 }
 
 @keyframes pulse-ring {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent), 0 0 18px -4px var(--accent);
   }
   50% {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent), 0 0 28px -2px var(--accent);
   }
 }
 .node-running {

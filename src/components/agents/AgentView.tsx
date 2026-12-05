@@ -76,7 +76,7 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
           <Card key={wf.id} className="group flex flex-col p-4 transition-colors hover:border-accent/60">
             <Link href={`/workflows/${wf.id}`} className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="truncate font-medium group-hover:text-accent">{wf.name}</span>
+                <span className="truncate font-medium group-hover:text-accent-ink">{wf.name}</span>
                 {!wf.enabled && <Badge>disabled</Badge>}
               </div>
               <p className="mt-0.5 line-clamp-2 text-sm text-muted">{wf.description || "No description"}</p>
@@ -255,7 +255,7 @@ function SessionList({ agentId, sessions }: { agentId: string; sessions: Session
         {sessions.map((s, i) => (
           <div key={s.id} className={cn("flex items-center gap-3 px-4 py-2.5", i && "border-t border-border")}>
             <MessageSquare size={14} className="text-muted" />
-            <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent">
+            <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent-ink">
               {key(s)}
             </button>
             <span className="ml-auto text-xs text-muted" suppressHydrationWarning>last used {timeAgo(s.lastUsedAt)}</span>

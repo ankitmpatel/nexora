@@ -42,7 +42,7 @@ function UsageList({ usage }: { usage: ModelUsage }) {
       {usage.agents.map((a) => (
         <li key={`a-${a.id}`}>
           Default model of agent{" "}
-          <Link className="text-accent hover:underline" href={`/agents/${a.id}`}>
+          <Link className="text-accent-ink hover:underline" href={`/agents/${a.id}`}>
             {a.name}
           </Link>
         </li>
@@ -50,7 +50,7 @@ function UsageList({ usage }: { usage: ModelUsage }) {
       {usage.workflows.map((w) => (
         <li key={`w-${w.id}`}>
           {w.nodes} node{w.nodes === 1 ? "" : "s"} in workflow{" "}
-          <Link className="text-accent hover:underline" href={`/workflows/${w.id}`}>
+          <Link className="text-accent-ink hover:underline" href={`/workflows/${w.id}`}>
             {w.name}
           </Link>
         </li>

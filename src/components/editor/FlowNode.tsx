@@ -24,8 +24,8 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   return (
     <div
       className={cn(
-        "w-[230px] rounded-lg border bg-surface shadow-sm transition-shadow",
-        selected ? "border-accent ring-2 ring-accent/25" : "border-border",
+        "w-[230px] rounded-xl border bg-surface shadow-md shadow-black/30 transition-shadow",
+        selected ? "border-accent ring-2 ring-accent/30 shadow-[0_0_24px_-6px_var(--accent)]" : "border-border hover:border-border-strong",
         status === "running" && "node-running border-accent",
         status === "succeeded" && "border-success/70",
         status === "failed" && "border-danger",
@@ -40,8 +40,8 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
           <NodeIcon name={meta.icon} size={12} />
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">{data.label || meta.label}</span>
-        {notes && <StickyNote size={12} className="shrink-0 text-accent" aria-label="Has notes" />}
-        {status === "running" && <Loader2 size={13} className="animate-spin text-accent" />}
+        {notes && <StickyNote size={12} className="shrink-0 text-accent-ink" aria-label="Has notes" />}
+        {status === "running" && <Loader2 size={13} className="animate-spin text-accent-ink" />}
         {status === "succeeded" && (
           <span className="flex items-center gap-1 text-[10px] text-muted">
             {duration !== undefined && (duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`)}

@@ -259,7 +259,7 @@ function AddUserModal({ open, onClose, onAdded, minLength }: { open: boolean; on
         <div>
           <Label
             hint={
-              <button type="button" className="text-accent hover:underline" onClick={generate}>
+              <button type="button" className="text-accent-ink hover:underline" onClick={generate}>
                 Generate
               </button>
             }
@@ -412,8 +412,8 @@ function ConfigCard({ initial, onSaved }: { initial: AuthConfig; onSaved: (c: Au
       <div className="grid grid-cols-3 gap-3">
         <div className="col-span-3">
           <Label hint={envHint("app_url")}>App URL</Label>
-          <Input placeholder="https://agentflow.example.com" value={val("app_url")} onChange={set("app_url")} />
-          <p className="mt-1 text-xs text-muted">The address people open AgentFlow at. Used for links in password reset emails. Leave empty for http://localhost:3000.</p>
+          <Input placeholder="https://nexora.example.com" value={val("app_url")} onChange={set("app_url")} />
+          <p className="mt-1 text-xs text-muted">The address people open Nexora at. Used for links in password reset emails. Leave empty for http://localhost:3000.</p>
         </div>
         <div>
           <Label hint={envHint("session_days")}>Stay signed in for (days)</Label>
@@ -465,7 +465,7 @@ function ConfigCard({ initial, onSaved }: { initial: AuthConfig; onSaved: (c: Au
           </div>
           <div>
             <Label hint={envHint("smtp_from")}>From address</Label>
-            <Input placeholder="AgentFlow <noreply@example.com>" value={val("smtp_from")} onChange={set("smtp_from")} />
+            <Input placeholder="Nexora <noreply@example.com>" value={val("smtp_from")} onChange={set("smtp_from")} />
           </div>
           <div className="col-span-3">
             <Toggle

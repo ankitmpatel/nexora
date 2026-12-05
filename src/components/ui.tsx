@@ -9,7 +9,7 @@ export const cn = (...c: ClassValue[]) => twMerge(clsx(c));
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const variants: Record<Variant, string> = {
-  primary: "bg-accent text-accent-fg hover:opacity-90 border-transparent",
+  primary: "bg-accent text-accent-fg hover:bg-accent-hover border-transparent shadow-[0_0_16px_-6px_var(--accent)]",
   secondary: "bg-surface text-fg border-border hover:bg-surface-2",
   ghost: "bg-transparent text-fg border-transparent hover:bg-surface-2",
   danger: "bg-transparent text-danger border-border hover:bg-danger/10",
@@ -21,7 +21,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-md border font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+          "inline-flex items-center justify-center gap-1.5 rounded-lg border font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
           size === "sm" ? "h-7 px-2 text-xs" : "h-8 px-3 text-sm",
           variants[variant],
           className,
@@ -33,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
 );
 
 const fieldBase =
-  "w-full rounded-md border border-border bg-surface px-2.5 text-sm text-fg placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:opacity-60";
+  "w-full rounded-lg border border-border bg-bg/60 px-2.5 text-sm text-fg placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:opacity-60";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...p }, ref) {
   return <input ref={ref} className={cn(fieldBase, "h-8", className)} {...p} />;
@@ -59,7 +59,7 @@ export function Label({ children, hint, className }: { children: ReactNode; hint
 export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "accent" | "success" | "danger" | "warning"; className?: string }) {
   const tones = {
     neutral: "bg-surface-2 text-muted",
-    accent: "bg-accent-soft text-accent",
+    accent: "bg-accent-soft text-accent-ink",
     success: "bg-success/12 text-success",
     danger: "bg-danger/12 text-danger",
     warning: "bg-warning/15 text-warning",
@@ -68,7 +68,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("rounded-lg border border-border bg-surface", className)}>{children}</div>;
+  return <div className={cn("rounded-xl border border-border bg-surface", className)}>{children}</div>;
 }
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
@@ -91,8 +91,8 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cn("flex max-h-[90vh] w-full flex-col rounded-xl border border-border bg-surface shadow-2xl", wide ? "max-w-2xl" : "max-w-md")}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={cn("flex max-h-[90vh] w-full flex-col rounded-2xl border border-border bg-surface shadow-2xl shadow-black/50", wide ? "max-w-2xl" : "max-w-md")}>
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded p-1 text-muted hover:bg-surface-2" aria-label="Close">
@@ -114,7 +114,7 @@ export function StatusDot({ status }: { status?: string | null }) {
 
 export function EmptyState({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-12 text-center">
+    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-12 text-center">
       {icon && <div className="text-muted">{icon}</div>}
       <div className="font-medium">{title}</div>
       {children && <div className="max-w-sm text-sm text-muted">{children}</div>}

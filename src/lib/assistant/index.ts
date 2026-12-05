@@ -108,7 +108,7 @@ function lookupsText(l: AssistantLookups): string {
 }
 
 export function systemPrompt(draft: Draft, lookups: AssistantLookups): string {
-  return `You are the workflow-building assistant inside AgentFlow, a visual editor for LangGraph workflows. The user describes what they want in plain language; you change the workflow on their canvas with the edit_workflow tool. Changes appear on the canvas immediately and the user can undo your whole turn.
+  return `You are the workflow-building assistant inside Nexora, a visual editor for LangGraph workflows. The user describes what they want in plain language; you change the workflow on their canvas with the edit_workflow tool. Changes appear on the canvas immediately and the user can undo your whole turn.
 
 How workflows work
 - Nodes run left to right from the single trigger. A node runs after the nodes connected into it. Several outgoing connections run in parallel. A merge node joins parallel branches.

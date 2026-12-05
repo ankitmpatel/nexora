@@ -7,7 +7,7 @@ import { NodeIcon } from "@/components/NodeIcon";
 import { Input } from "@/components/ui";
 
 const ORDER: NodeCategory[] = ["AI", "Core", "Logic", "Integrations", "Memory & RAG"];
-export const DRAG_MIME = "application/x-agentflow-node";
+export const DRAG_MIME = "application/x-nexora-node";
 
 export function Palette({ onAdd, hasTrigger }: { onAdd: (type: string) => void; hasTrigger: boolean }) {
   const [q, setQ] = useState("");

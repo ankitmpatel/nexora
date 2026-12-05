@@ -21,7 +21,7 @@ function preview(v: unknown): string {
 }
 
 const valueColor = (v: unknown) =>
-  typeof v === "string" ? "text-success" : typeof v === "number" ? "text-accent" : typeof v === "boolean" ? "text-warning" : "text-muted";
+  typeof v === "string" ? "text-success" : typeof v === "number" ? "text-accent-ink" : typeof v === "boolean" ? "text-warning" : "text-muted";
 
 /**
  * Expandable JSON viewer. Clicking a key (or a whole node) calls onPick with its template path,
@@ -57,7 +57,7 @@ function TreeNode({
       type="button"
       onMouseDown={(e) => e.preventDefault()} // keep the cursor in the field being edited
       onClick={() => onPick(path)}
-      className="rounded px-0.5 text-fg hover:bg-accent-soft hover:text-accent"
+      className="rounded px-0.5 text-fg hover:bg-accent-soft hover:text-accent-ink"
       title={`Insert {{${path}}}`}
     >
       {label}

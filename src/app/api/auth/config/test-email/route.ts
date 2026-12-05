@@ -9,7 +9,7 @@ export const POST = route(async (req: Request) => {
   try {
     await sendMail({
       to: user.email,
-      subject: "AgentFlow test email",
+      subject: "Nexora test email",
       text: "Email is set up. Password reset links will be delivered to your users.",
     });
   } catch (e) {
