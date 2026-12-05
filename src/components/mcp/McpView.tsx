@@ -1,25 +1,49 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, KeyRound, Loader2, LogIn, LogOut, Mail, Pencil, Plug, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, HardDrive, KeyRound, Loader2, LogIn, LogOut, Mail, Pencil, Plug, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Input, Label, Modal, Select, Textarea, api, cn, timeAgo } from "@/components/ui";
 import type { PublicMcpServer } from "@/lib/mcp";
 
 const MASK = "••••••";
 const CALLBACK_PATH = "/api/mcp/oauth/callback";
 
-/** Google's official Gmail MCP server. /mcp/v1self is the variant for clients without approval prompts. */
-const GMAIL_PRESET = {
-  name: "gmail",
-  url: "https://gmailmcp.googleapis.com/mcp/v1self",
-  scopes: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
-};
-const GMAIL_SCOPES = [
-  { scope: "https://www.googleapis.com/auth/gmail.readonly", label: "Read mail and labels" },
-  { scope: "https://www.googleapis.com/auth/gmail.compose", label: "Create and edit drafts" },
-  { scope: "https://www.googleapis.com/auth/gmail.modify", label: "Label, archive, trash, mark spam" },
-  { scope: "https://www.googleapis.com/auth/gmail.settings.basic", label: "Create filters" },
-];
+/**
+ * Google's official Workspace MCP servers. Each offers /mcp/v1 (needs a client that shows approval
+ * prompts) and /mcp/v1self (for clients without them); agents here run unattended, so presets use v1self.
+ */
+const GOOGLE_PRESETS = {
+  gmail: {
+    label: "Gmail",
+    name: "gmail",
+    host: "https://gmailmcp.googleapis.com/",
+    url: "https://gmailmcp.googleapis.com/mcp/v1self",
+    apis: "Gmail API",
+    mcpApi: "Gmail MCP API",
+    scopes: [
+      { scope: "https://www.googleapis.com/auth/gmail.readonly", label: "Read mail and labels", default: true },
+      { scope: "https://www.googleapis.com/auth/gmail.compose", label: "Create and edit drafts", default: true },
+      { scope: "https://www.googleapis.com/auth/gmail.modify", label: "Label, archive, trash, mark spam" },
+      { scope: "https://www.googleapis.com/auth/gmail.settings.basic", label: "Create filters" },
+    ],
+    v1Warning: "/mcp/v1 adds send, reply and forward, which ask a person to approve each action.",
+  },
+  drive: {
+    label: "Google Drive",
+    name: "gdrive",
+    host: "https://drivemcp.googleapis.com/",
+    url: "https://drivemcp.googleapis.com/mcp/v1self",
+    apis: "Google Drive API",
+    mcpApi: "Drive MCP API",
+    scopes: [
+      { scope: "https://www.googleapis.com/auth/drive.readonly", label: "Search and read all files", default: true },
+      { scope: "https://www.googleapis.com/auth/drive.file", label: "Create and edit files the agent creates or opens" },
+    ],
+    v1Warning: "/mcp/v1 adds sharing, comments and access requests, which ask a person to approve each action.",
+  },
+} as const;
+type GooglePreset = keyof typeof GOOGLE_PRESETS;
+const presetForUrl = (url: string) => Object.values(GOOGLE_PRESETS).find((p) => url.startsWith(p.host));
 
 /** Split a command line into argv, honoring "double" and 'single' quotes. */
 export function splitCommand(line: string): string[] {
@@ -118,7 +142,7 @@ function toInput(s: PublicMcpServer) {
 
 export function McpView({ initial }: { initial: PublicMcpServer[] }) {
   const [servers, setServers] = useState(initial);
-  const [editing, setEditing] = useState<PublicMcpServer | "new" | "gmail" | null>(null);
+  const [editing, setEditing] = useState<PublicMcpServer | "new" | GooglePreset | null>(null);
   const [importing, setImporting] = useState(false);
   const [testing, setTesting] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -188,6 +212,9 @@ export function McpView({ initial }: { initial: PublicMcpServer[] }) {
         <Button onClick={() => setEditing("gmail")}>
           <Mail size={14} /> Add Gmail (Google)
         </Button>
+        <Button onClick={() => setEditing("drive")}>
+          <HardDrive size={14} /> Add Google Drive
+        </Button>
         <Button onClick={() => setImporting(true)}>
           <Upload size={14} /> Import JSON
         </Button>
@@ -218,7 +245,7 @@ export function McpView({ initial }: { initial: PublicMcpServer[] }) {
       {editing && (
         <ServerModal
           server={typeof editing === "string" ? null : editing}
-          preset={editing === "gmail" ? "gmail" : undefined}
+          preset={editing === "gmail" || editing === "drive" ? editing : undefined}
           onClose={() => setEditing(null)}
           onSaved={(s) => {
             setEditing(null);
@@ -372,17 +399,22 @@ function CopyField({ value }: { value: string }) {
   );
 }
 
-function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpServer | null; preset?: "gmail"; onClose: () => void; onSaved: (s: PublicMcpServer) => void }) {
+function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpServer | null; preset?: GooglePreset; onClose: () => void; onSaved: (s: PublicMcpServer) => void }) {
   const [f, setF] = useState<FormState>(() => {
     if (server) return toForm(server);
-    if (preset === "gmail") return { ...emptyForm, name: GMAIL_PRESET.name, transport: "http", url: GMAIL_PRESET.url, auth: "oauth", scopes: GMAIL_PRESET.scopes };
+    if (preset) {
+      const p = GOOGLE_PRESETS[preset];
+      const scopes = p.scopes.filter((s) => "default" in s && s.default).map((s) => s.scope).join(" ");
+      return { ...emptyForm, name: p.name, transport: "http", url: p.url, auth: "oauth", scopes };
+    }
     return emptyForm;
   });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(Boolean(f.authorizationUrl || f.tokenUrl));
   const set = (patch: Partial<FormState>) => setF((x) => ({ ...x, ...patch }));
-  const isGmail = f.transport === "http" && f.url.startsWith("https://gmailmcp.googleapis.com/");
+  const google = f.transport === "http" ? presetForUrl(f.url) : undefined;
+  const intro = preset && !server ? GOOGLE_PRESETS[preset] : undefined;
   const redirectUri = typeof window === "undefined" ? CALLBACK_PATH : `${window.location.origin}${CALLBACK_PATH}`;
   const scopeSet = new Set(f.scopes.split(/\s+/).filter(Boolean));
   const toggleScope = (scope: string, on: boolean) => {
@@ -427,7 +459,7 @@ function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpSe
       open
       wide
       onClose={onClose}
-      title={server ? `Edit ${server.name}` : preset === "gmail" ? "Add Gmail (Google's official MCP server)" : "Add MCP server"}
+      title={server ? `Edit ${server.name}` : intro ? `Add ${intro.label} (Google's official MCP server)` : "Add MCP server"}
       footer={
         <Button variant="primary" onClick={save} disabled={busy || !f.name.trim()}>
           {busy ? "Saving…" : f.auth === "oauth" && f.transport === "http" ? "Save" : "Save & connect"}
@@ -435,12 +467,12 @@ function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpSe
       }
     >
       <div className="space-y-3">
-        {preset === "gmail" && !server && (
+        {intro && (
           <div className="space-y-1.5 rounded-md border border-border bg-surface-2 p-3 text-xs leading-relaxed">
             <div className="font-semibold">One-time setup in Google Cloud Console</div>
             <ol className="list-decimal space-y-1 pl-4">
               <li>
-                Enable the <b>Gmail API</b> and the <b>Gmail MCP API</b> in a project.
+                Enable the <b>{intro.apis}</b> and the <b>{intro.mcpApi}</b> in a project.
               </li>
               <li>
                 In <b>Google Auth Platform → Clients</b>, create a <b>Web application</b> client, tick <b>&quot;Use this client for an AI-powered agent&quot;</b>, and add the redirect URI below.
@@ -483,9 +515,9 @@ function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpSe
             <div>
               <Label hint="Streamable HTTP, falls back to SSE">URL</Label>
               <Input className="font-mono text-xs" placeholder="https://example.com/mcp" value={f.url} onChange={(e) => set({ url: e.target.value })} />
-              {isGmail && f.url.endsWith("/mcp/v1") && (
+              {google && f.url.endsWith("/mcp/v1") && (
                 <p className="mt-1 text-[11px] text-warning">
-                  /mcp/v1 adds send, reply and forward, which ask a person to approve each action. Agents here run unattended, so those calls will be refused. /mcp/v1self is the recommended endpoint.
+                  {google.v1Warning} Agents here run unattended, so those calls will be refused. /mcp/v1self is the recommended endpoint.
                 </p>
               )}
             </div>
@@ -504,7 +536,7 @@ function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpSe
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label hint={isGmail ? "Required" : "Empty = register automatically, if supported"}>Client ID</Label>
+                    <Label hint={google ? "Required" : "Empty = register automatically, if supported"}>Client ID</Label>
                     <Input className="font-mono text-xs" placeholder={server?.oauth?.registered ? "(registered automatically)" : "1234….apps.googleusercontent.com"} value={f.clientId} onChange={(e) => set({ clientId: e.target.value })} />
                   </div>
                   <div>
@@ -512,11 +544,11 @@ function ServerModal({ server, preset, onClose, onSaved }: { server: PublicMcpSe
                     <Input type="password" autoComplete="off" className="font-mono text-xs" value={f.clientSecret} onChange={(e) => set({ clientSecret: e.target.value })} />
                   </div>
                 </div>
-                {isGmail ? (
+                {google ? (
                   <div>
-                    <Label hint="Ask only for what the agent needs">Gmail access</Label>
+                    <Label hint="Ask only for what the agent needs">{google.label} access</Label>
                     <div className="space-y-1">
-                      {GMAIL_SCOPES.map((g) => (
+                      {google.scopes.map((g) => (
                         <label key={g.scope} className="flex cursor-pointer items-center gap-2 text-sm">
                           <input type="checkbox" className="accent-[var(--accent)]" checked={scopeSet.has(g.scope)} onChange={(e) => toggleScope(g.scope, e.target.checked)} />
                           {g.label}
