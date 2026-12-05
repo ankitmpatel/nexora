@@ -100,7 +100,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
     try {
       const res = await api<{ issues: GraphIssue[] }>(`/api/workflows/${s.meta.id}`, {
         method: "PUT",
-        json: { name: s.meta.name || "Untitled", description: s.meta.description, enabled: s.meta.enabled, recursionLimit: s.meta.recursionLimit, graph: toGraph(s.nodes, s.edges) },
+        json: { name: s.meta.name || "Untitled", description: s.meta.description, enabled: s.meta.enabled, recursionLimit: s.meta.recursionLimit, traceEnabled: s.meta.traceEnabled, auditEnabled: s.meta.auditEnabled, graph: toGraph(s.nodes, s.edges) },
       });
       setSaveState({ saving: false, issues: res.issues });
     } catch (e) {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { readJson, route } from "@/lib/api";
 import { addModel, getCatalog, removeModel, setModelEnabled } from "@/lib/llm/catalog";
+import { setModelPrice } from "@/lib/llm/pricing";
 
 /** Model catalog: providers with their status, every known model, and where each one is used. */
 export const GET = route(async () => getCatalog());
@@ -15,9 +16,13 @@ export const POST = route(async (req: Request) => {
   return getCatalog();
 });
 
+const Usd = z.number().min(0).max(10_000).nullable().optional();
+
+/** Turn a model on or off, and/or set its price (USD per million tokens; null = back to the built-in price). */
 export const PATCH = route(async (req: Request) => {
-  const body = Ref.extend({ enabled: z.boolean() }).parse(await readJson(req));
-  setModelEnabled(body.provider, body.model, body.enabled);
+  const body = Ref.extend({ enabled: z.boolean().optional(), price: z.object({ input: Usd, output: Usd, cacheRead: Usd, cacheWrite: Usd }).optional() }).parse(await readJson(req));
+  if (body.enabled !== undefined) setModelEnabled(body.provider, body.model, body.enabled);
+  if (body.price) setModelPrice(body.provider, body.model, body.price);
   return getCatalog();
 });
 

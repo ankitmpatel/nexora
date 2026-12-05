@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
-import { HttpError, publicRoute } from "@/lib/api";
+import { HttpError, clientIp, publicRoute } from "@/lib/api";
 import { getWorkflow } from "@/lib/repo";
 import { startRun } from "@/engine/run";
 
@@ -39,7 +39,8 @@ export const POST = publicRoute(async (req: NextRequest, ctx: RouteContext<"/api
   const query = Object.fromEntries([...url.searchParams].filter(([k]) => !["wait", "session"].includes(k)));
   if (Object.keys(query).length && input && typeof input === "object" && !Array.isArray(input)) input = { ...query, ...input };
 
-  const { runId, done } = startRun({ workflowId, input, trigger: "webhook", sessionId: url.searchParams.get("session") ?? undefined });
+  const actor = { type: "webhook" as const, label: secret ? "webhook (secret verified)" : "webhook (no secret)", ip: clientIp(req), userAgent: req.headers.get("user-agent")?.slice(0, 300) || undefined };
+  const { runId, done } = startRun({ workflowId, input, trigger: "webhook", sessionId: url.searchParams.get("session") ?? undefined, actor });
   if (url.searchParams.get("wait") === "true") {
     const outcome = await done;
     return Response.json(outcome, { status: outcome.status === "succeeded" ? 200 : 500 });

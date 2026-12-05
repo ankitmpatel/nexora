@@ -40,6 +40,8 @@ const UpdateWorkflow = z.object({
   description: z.string().max(1000).optional(),
   enabled: z.boolean().optional(),
   recursionLimit: z.number().int().min(2).max(1000).optional(),
+  traceEnabled: z.boolean().optional(),
+  auditEnabled: z.boolean().optional(),
   graph: GraphSchema.optional(),
 });
 

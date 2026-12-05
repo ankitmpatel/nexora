@@ -3,7 +3,8 @@
 import { create } from "zustand";
 import type { Edge, Node } from "@xyflow/react";
 import type { GraphIssue } from "@/engine/validate";
-import type { RunEvent, WorkflowGraph } from "@/engine/types";
+import type { RunEvent, StepUsage, WorkflowGraph } from "@/engine/types";
+import { formatTokens, formatUsd } from "@/components/ui";
 
 export interface FlowNodeData extends Record<string, unknown> {
   label?: string;
@@ -30,12 +31,40 @@ export interface RunView {
   warnings: Record<string, string[]>;
   tokens: Record<string, string>;
   durations: Record<string, number>;
+  /** Tokens and cost per node, summed over loop iterations. */
+  usage: Record<string, StepUsage>;
+  /** Whole run: the sum of finished nodes while running, then the run's own total. */
+  total?: StepUsage;
   log: LogEntry[];
   output?: unknown;
   error?: string;
 }
 
-const emptyRun = (): RunView => ({ status: "idle", nodeStatus: {}, outputs: {}, errors: {}, warnings: {}, tokens: {}, durations: {}, log: [] });
+const emptyRun = (): RunView => ({ status: "idle", nodeStatus: {}, outputs: {}, errors: {}, warnings: {}, tokens: {}, durations: {}, usage: {}, log: [] });
+
+export function addUsage(a: StepUsage | undefined, b: StepUsage): StepUsage {
+  if (!a) return b;
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+    llmCalls: a.llmCalls + b.llmCalls,
+    costUsd: a.costUsd === null && b.costUsd === null ? null : (a.costUsd ?? 0) + (b.costUsd ?? 0),
+    costIncomplete: a.costIncomplete || b.costIncomplete,
+  };
+}
+
+/** "1.2k→300 tok · $0.0066" */
+export function usageLabel(u: StepUsage | undefined) {
+  if (!u || (!u.inputTokens && !u.outputTokens)) return "";
+  return `${formatTokens(u.inputTokens)}→${formatTokens(u.outputTokens)} tok · ${formatUsd(u.costUsd, u.costIncomplete)}`;
+}
+
+function runSummary(u: StepUsage | undefined) {
+  const label = usageLabel(u);
+  return u && label ? ` · ${u.llmCalls} LLM call${u.llmCalls === 1 ? "" : "s"}, ${label}` : "";
+}
 
 export interface WorkflowMeta {
   id: string;
@@ -44,6 +73,8 @@ export interface WorkflowMeta {
   description: string;
   enabled: boolean;
   recursionLimit: number;
+  traceEnabled: boolean;
+  auditEnabled: boolean;
 }
 
 export interface Lookups {
@@ -78,7 +109,7 @@ interface EditorState {
 }
 
 export const useEditor = create<EditorState>((set) => ({
-  meta: { id: "", agentId: "", name: "", description: "", enabled: true, recursionLimit: 50 },
+  meta: { id: "", agentId: "", name: "", description: "", enabled: true, recursionLimit: 50, traceEnabled: false, auditEnabled: false },
   nodes: [],
   edges: [],
   selectedId: null,
@@ -130,7 +161,17 @@ export const useEditor = create<EditorState>((set) => ({
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "succeeded" };
           r.outputs = { ...r.outputs, [e.nodeId]: e.output };
           r.durations = { ...r.durations, [e.nodeId]: e.durationMs };
-          r.log.push({ at: e.at, kind: "node", nodeId: e.nodeId, text: `finished in ${e.durationMs < 1000 ? `${e.durationMs}ms` : `${(e.durationMs / 1000).toFixed(1)}s`}`, detail: e.output });
+          if (e.usage) {
+            r.usage = { ...r.usage, [e.nodeId]: addUsage(r.usage[e.nodeId], e.usage) };
+            r.total = addUsage(r.total, e.usage);
+          }
+          r.log.push({
+            at: e.at,
+            kind: "node",
+            nodeId: e.nodeId,
+            text: `finished in ${e.durationMs < 1000 ? `${e.durationMs}ms` : `${(e.durationMs / 1000).toFixed(1)}s`}${usageLabel(e.usage) ? ` · ${usageLabel(e.usage)}` : ""}`,
+            detail: e.output,
+          });
           break;
         case "node_warning":
           r.warnings = { ...r.warnings, [e.nodeId]: [...(r.warnings[e.nodeId] ?? []), e.message] };
@@ -139,6 +180,10 @@ export const useEditor = create<EditorState>((set) => ({
         case "node_failed":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "failed" };
           r.errors = { ...r.errors, [e.nodeId]: e.error };
+          if (e.usage) {
+            r.usage = { ...r.usage, [e.nodeId]: addUsage(r.usage[e.nodeId], e.usage) };
+            r.total = addUsage(r.total, e.usage);
+          }
           r.log.push({ at: e.at, kind: "error", nodeId: e.nodeId, text: e.error });
           break;
         case "token":
@@ -154,7 +199,12 @@ export const useEditor = create<EditorState>((set) => ({
           r.status = e.status;
           r.output = e.output;
           r.error = e.error;
-          r.log.push({ at: e.at, kind: e.status === "succeeded" ? "done" : "error", text: e.status === "succeeded" ? "Run succeeded" : `Run ${e.status}${e.error ? `: ${e.error}` : ""}` });
+          if (e.usage) r.total = e.usage;
+          r.log.push({
+            at: e.at,
+            kind: e.status === "succeeded" ? "done" : "error",
+            text: (e.status === "succeeded" ? "Run succeeded" : `Run ${e.status}${e.error ? `: ${e.error}` : ""}`) + runSummary(e.usage),
+          });
           break;
       }
       return { run: r };

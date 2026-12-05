@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database, StickyNote } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database, StickyNote, Activity } from "lucide-react";
 import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, NOTES_FIELD, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { ModelPicker } from "@/components/ModelPicker";
-import { Badge, Button, Input, Label, Select, Textarea, Toggle, cn } from "@/components/ui";
+import { Badge, Button, Input, Label, Select, Textarea, Toggle, api, cn, formatMs, formatTokens, formatUsd } from "@/components/ui";
 import { useEditor, type FlowNode } from "./store";
 import { JsonTree } from "./JsonTree";
 
@@ -468,6 +468,8 @@ function WorkflowSettings() {
           <Input type="number" min={2} max={1000} value={meta.recursionLimit} onChange={(e) => setMeta({ recursionLimit: Number(e.target.value) || 50 })} />
         </div>
 
+        <ObservabilitySettings />
+
         {mode === "webhook" && (
           <div className="rounded-md bg-surface-2 p-2.5 text-xs">
             <div className="mb-1 font-medium">Webhook</div>
@@ -515,5 +517,73 @@ function WorkflowSettings() {
         </p>
       </div>
     </aside>
+  );
+}
+
+interface UsageSummary {
+  days: number;
+  runs: number;
+  failed: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  llmCalls: number;
+  costUsd: number;
+  costIncomplete: number | null;
+  avgMs: number | null;
+}
+
+function ObservabilitySettings() {
+  const meta = useEditor((s) => s.meta);
+  const setMeta = useEditor((s) => s.setMeta);
+  const runStatus = useEditor((s) => s.run.status);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  useEffect(() => {
+    if (!meta.id || runStatus === "running") return;
+    api<UsageSummary>(`/api/workflows/${meta.id}/usage`).then(setUsage).catch(() => {});
+  }, [meta.id, runStatus]);
+
+  return (
+    <div className="space-y-2.5 rounded-md border border-border p-2.5">
+      <div className="flex items-center gap-1.5 text-xs font-semibold">
+        <Activity size={13} className="text-accent-ink" /> Observability
+      </div>
+      <p className="text-[11px] leading-relaxed text-muted">Every run records tokens and cost per step. These add more detail to new runs.</p>
+      <div>
+        <Toggle checked={meta.traceEnabled} onChange={(v) => setMeta({ traceEnabled: v })} label={<span className="text-sm">Record traces</span>} />
+        <p className="mt-1 text-[11px] leading-relaxed text-muted">
+          Saves each LLM and tool call: prompt, response, timing, tokens and cost. Prompts and responses can hold sensitive data.
+        </p>
+      </div>
+      <div>
+        <Toggle checked={meta.auditEnabled} onChange={(v) => setMeta({ auditEnabled: v })} label={<span className="text-sm">Audit log</span>} />
+        <p className="mt-1 text-[11px] leading-relaxed text-muted">
+          Records who started each run (with IP address and user agent), a snapshot of the workflow as it ran, and a hash-chained log of every step that can be verified and exported.
+        </p>
+      </div>
+      {usage && usage.runs > 0 && (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded bg-surface-2 p-2 text-[11px]">
+          <span className="col-span-2 font-medium text-fg">Last {usage.days} days</span>
+          <span className="text-muted">Runs</span>
+          <span className="text-right">
+            {usage.runs}
+            {usage.failed ? <span className="text-danger"> · {usage.failed} failed</span> : null}
+          </span>
+          <span className="text-muted">Cost</span>
+          <span className="text-right font-medium">{formatUsd(usage.costUsd, Boolean(usage.costIncomplete))}</span>
+          <span className="text-muted">Tokens</span>
+          <span className="text-right">
+            {formatTokens(usage.inputTokens)} in · {formatTokens(usage.outputTokens)} out
+          </span>
+          <span className="text-muted">LLM calls</span>
+          <span className="text-right">{usage.llmCalls.toLocaleString()}</span>
+          {usage.avgMs !== null && (
+            <>
+              <span className="text-muted">Avg. duration</span>
+              <span className="text-right">{formatMs(usage.avgMs)}</span>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

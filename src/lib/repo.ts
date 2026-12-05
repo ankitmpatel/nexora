@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
 import { defaultConfig } from "@/engine/nodes/meta";
@@ -89,6 +89,13 @@ export function listRuns(workflowId: string, limit = 50) {
       error: schema.runs.error,
       startedAt: schema.runs.startedAt,
       finishedAt: schema.runs.finishedAt,
+      inputTokens: schema.runs.inputTokens,
+      outputTokens: schema.runs.outputTokens,
+      llmCalls: schema.runs.llmCalls,
+      costUsd: schema.runs.costUsd,
+      costIncomplete: schema.runs.costIncomplete,
+      traced: schema.runs.traced,
+      audited: schema.runs.audited,
     })
     .from(schema.runs)
     .where(eq(schema.runs.workflowId, workflowId))
@@ -102,6 +109,57 @@ export function getRun(id: string) {
   if (!run) throw notFound("Run not found");
   const steps = db.select().from(schema.runSteps).where(eq(schema.runSteps.runId, id)).orderBy(schema.runSteps.startedAt).all();
   return { run, steps };
+}
+
+/** A run with its trace: spans (traced runs only), sub-workflow runs it started, and the run that started it. */
+export function getRunTrace(id: string) {
+  const { run, steps } = getRun(id);
+  const spans = db.select().from(schema.runSpans).where(eq(schema.runSpans.runId, id)).orderBy(schema.runSpans.startedAt).all();
+  const children = db
+    .select({
+      id: schema.runs.id,
+      workflowId: schema.runs.workflowId,
+      workflowName: schema.workflows.name,
+      parentStepId: schema.runs.parentStepId,
+      status: schema.runs.status,
+      costUsd: schema.runs.costUsd,
+      inputTokens: schema.runs.inputTokens,
+      outputTokens: schema.runs.outputTokens,
+      startedAt: schema.runs.startedAt,
+      finishedAt: schema.runs.finishedAt,
+    })
+    .from(schema.runs)
+    .innerJoin(schema.workflows, eq(schema.workflows.id, schema.runs.workflowId))
+    .where(eq(schema.runs.parentRunId, id))
+    .orderBy(schema.runs.startedAt)
+    .all();
+  const parent = run.parentRunId
+    ? (db
+        .select({ id: schema.runs.id, workflowId: schema.runs.workflowId, workflowName: schema.workflows.name })
+        .from(schema.runs)
+        .innerJoin(schema.workflows, eq(schema.workflows.id, schema.runs.workflowId))
+        .where(eq(schema.runs.id, run.parentRunId))
+        .get() ?? null)
+    : null;
+  return { run, steps, spans, children, parent };
+}
+
+/** Totals over a workflow's runs since a time (default: the last 30 days), runs started as a sub-workflow included. */
+export function workflowUsage(workflowId: string, since = Date.now() - 30 * 86_400_000) {
+  return db
+    .select({
+      runs: sql<number>`count(*)`,
+      failed: sql<number>`sum(case when ${schema.runs.status} = 'failed' then 1 else 0 end)`,
+      inputTokens: sql<number>`coalesce(sum(${schema.runs.inputTokens}), 0)`,
+      outputTokens: sql<number>`coalesce(sum(${schema.runs.outputTokens}), 0)`,
+      llmCalls: sql<number>`coalesce(sum(${schema.runs.llmCalls}), 0)`,
+      costUsd: sql<number>`coalesce(sum(${schema.runs.costUsd}), 0)`,
+      costIncomplete: sql<number>`max(${schema.runs.costIncomplete})`,
+      avgMs: sql<number | null>`avg(${schema.runs.finishedAt} - ${schema.runs.startedAt})`,
+    })
+    .from(schema.runs)
+    .where(and(eq(schema.runs.workflowId, workflowId), gte(schema.runs.startedAt, since)))
+    .get()!;
 }
 
 export function listSessions(agentId: string) {

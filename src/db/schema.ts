@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, blob, index, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, blob, index, primaryKey } from "drizzle-orm/sqlite-core";
 import type { WorkflowGraph } from "@/engine/types";
 
 const now = () => Date.now();
@@ -26,6 +26,10 @@ export const workflows = sqliteTable(
     graph: text("graph_json", { mode: "json" }).$type<WorkflowGraph>().notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     recursionLimit: integer("recursion_limit").notNull().default(50),
+    /** Record a span for every LLM and tool call (prompts, responses, latency, tokens, cost). */
+    traceEnabled: integer("trace_enabled", { mode: "boolean" }).notNull().default(false),
+    /** Keep a hash-chained audit log per run, plus who started it and the exact graph that ran. */
+    auditEnabled: integer("audit_enabled", { mode: "boolean" }).notNull().default(false),
     version: integer("version").notNull().default(1),
     createdAt: integer("created_at").notNull().$defaultFn(now),
     updatedAt: integer("updated_at").notNull().$defaultFn(now),
@@ -50,11 +54,45 @@ export const runs = sqliteTable(
     input: text("input_json", { mode: "json" }).$type<unknown>(),
     output: text("output_json", { mode: "json" }).$type<unknown>(),
     error: text("error"),
+    /** Set on runs started by another run's call_workflow tool. */
+    parentRunId: text("parent_run_id"),
+    parentStepId: text("parent_step_id"),
+    /** Totals over every step, sub-workflow runs included. Cost is in USD, priced when the call finished. */
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    llmCalls: integer("llm_calls").notNull().default(0),
+    costUsd: real("cost_usd"),
+    /** Some LLM call used a model with no price, so costUsd leaves it out. */
+    costIncomplete: integer("cost_incomplete", { mode: "boolean" }).notNull().default(false),
+    traced: integer("traced", { mode: "boolean" }).notNull().default(false),
+    audited: integer("audited", { mode: "boolean" }).notNull().default(false),
+    /** Hash of the last audit event, written when the run finishes, so a truncated log is detected too. */
+    auditHash: text("audit_hash"),
+    /** Who started the run. */
+    actor: text("actor_json", { mode: "json" }).$type<RunActor>(),
+    workflowVersion: integer("workflow_version"),
+    /** The graph as it ran (audited runs only). */
+    graphSnapshot: text("graph_snapshot_json", { mode: "json" }).$type<WorkflowGraph>(),
     startedAt: integer("started_at").notNull().$defaultFn(now),
     finishedAt: integer("finished_at"),
   },
-  (t) => [index("runs_workflow_idx").on(t.workflowId, t.startedAt)],
+  (t) => [index("runs_workflow_idx").on(t.workflowId, t.startedAt), index("runs_parent_idx").on(t.parentRunId)],
 );
+
+/** Who or what started a run. */
+export interface RunActor {
+  type: "user" | "api_key" | "webhook" | "cron" | "workflow";
+  /** User id, API key id, or parent run id. */
+  id?: string;
+  /** Email, key name, etc. */
+  label?: string;
+  /** For API keys: the owner. */
+  userId?: string;
+  ip?: string;
+  userAgent?: string;
+}
 
 export const runSteps = sqliteTable(
   "run_steps",
@@ -71,10 +109,75 @@ export const runSteps = sqliteTable(
     error: text("error"),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    llmCalls: integer("llm_calls"),
+    costUsd: real("cost_usd"),
+    costIncomplete: integer("cost_incomplete", { mode: "boolean" }).notNull().default(false),
+    /** "provider/model" of every model this step called. */
+    models: text("models_json", { mode: "json" }).$type<string[]>(),
     startedAt: integer("started_at").notNull().$defaultFn(now),
     finishedAt: integer("finished_at"),
   },
   (t) => [index("run_steps_run_idx").on(t.runId, t.startedAt)],
+);
+
+/**
+ * One LLM call, tool call or sub-workflow run inside a step. Only written for traced runs.
+ * Token and cost columns are set on LLM spans; sub-workflow spans carry the child run's totals.
+ */
+export const runSpans = sqliteTable(
+  "run_spans",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    stepId: text("step_id").notNull(),
+    parentSpanId: text("parent_span_id"),
+    kind: text("kind", { enum: ["llm", "tool", "workflow"] }).notNull(),
+    name: text("name").notNull(),
+    status: text("status", { enum: ["running", "succeeded", "failed"] }).notNull(),
+    provider: text("provider"),
+    model: text("model"),
+    input: text("input_json", { mode: "json" }).$type<unknown>(),
+    output: text("output_json", { mode: "json" }).$type<unknown>(),
+    error: text("error"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    costUsd: real("cost_usd"),
+    childRunId: text("child_run_id"),
+    startedAt: integer("started_at").notNull(),
+    firstTokenAt: integer("first_token_at"),
+    finishedAt: integer("finished_at"),
+  },
+  (t) => [index("run_spans_run_idx").on(t.runId, t.startedAt)],
+);
+
+/**
+ * Append-only audit log for audited runs. Each event's `hash` is SHA-256 over the previous hash and the
+ * event, so editing or deleting an event breaks the chain from there on (see verifyAudit).
+ */
+export const runAudit = sqliteTable(
+  "run_audit",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    at: integer("at").notNull(),
+    type: text("type").notNull(),
+    stepId: text("step_id"),
+    nodeId: text("node_id"),
+    data: text("data_json", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    prevHash: text("prev_hash").notNull(),
+    hash: text("hash").notNull(),
+  },
+  (t) => [index("run_audit_run_idx").on(t.runId, t.seq)],
 );
 
 export const settings = sqliteTable("settings", {
@@ -196,6 +299,11 @@ export const llmModels = sqliteTable(
     source: text("source", { enum: ["builtin", "discovered", "custom"] }).notNull(),
     /** Still listed by the provider on the last refresh. Null = never checked. */
     available: integer("available", { mode: "boolean" }),
+    /** USD per million tokens. Null = use the built-in price, if there is one (see lib/llm/pricing.ts). */
+    inputPrice: real("input_price"),
+    outputPrice: real("output_price"),
+    cacheReadPrice: real("cache_read_price"),
+    cacheWritePrice: real("cache_write_price"),
     createdAt: integer("created_at").notNull().$defaultFn(now),
   },
   (t) => [primaryKey({ columns: [t.provider, t.model] })],
@@ -274,6 +382,8 @@ export type Agent = typeof agents.$inferSelect;
 export type Workflow = typeof workflows.$inferSelect;
 export type Run = typeof runs.$inferSelect;
 export type RunStep = typeof runSteps.$inferSelect;
+export type RunSpan = typeof runSpans.$inferSelect;
+export type RunAuditEvent = typeof runAudit.$inferSelect;
 export type KnowledgeBase = typeof knowledgeBases.$inferSelect;
 export type KbDocument = typeof kbDocuments.$inferSelect;
 export type Session = typeof sessions.$inferSelect;

@@ -1,8 +1,32 @@
 import type { NextRequest } from "next/server";
 import { subscribe } from "@/engine/bus";
 import { getRun } from "@/lib/repo";
-import type { RunEvent } from "@/engine/types";
+import type { RunEvent, StepUsage } from "@/engine/types";
 import { HttpError, assertWorkflowAccess, authenticate, requestApiKey } from "@/lib/api";
+
+interface UsageColumns {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  llmCalls: number | null;
+  costUsd: number | null;
+  costIncomplete: boolean;
+}
+
+/** Usage saved on a step or run, as sent in live events; undefined when nothing was spent. */
+function storedUsage(r: UsageColumns): StepUsage | undefined {
+  if (!r.inputTokens && !r.outputTokens && !r.llmCalls) return undefined;
+  return {
+    inputTokens: r.inputTokens ?? 0,
+    outputTokens: r.outputTokens ?? 0,
+    cacheReadTokens: r.cacheReadTokens ?? 0,
+    cacheWriteTokens: r.cacheWriteTokens ?? 0,
+    llmCalls: r.llmCalls ?? 0,
+    costUsd: r.costUsd,
+    costIncomplete: r.costIncomplete,
+  };
+}
 
 /** Server-Sent Events: replays buffered events for the run, then streams live ones. */
 export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/stream">) {
@@ -43,11 +67,12 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/st
           for (const s of steps) {
             send({ type: "node_started", nodeId: s.nodeId, nodeType: s.nodeType, stepId: s.id, input: null, at: s.startedAt });
             for (const message of ((s.input as { warnings?: string[] } | null)?.warnings ?? [])) send({ type: "node_warning", nodeId: s.nodeId, message, at: s.startedAt });
-            if (s.status === "succeeded") send({ type: "node_finished", nodeId: s.nodeId, stepId: s.id, output: s.output, at: s.finishedAt ?? s.startedAt, durationMs: (s.finishedAt ?? s.startedAt) - s.startedAt });
-            if (s.status === "failed") send({ type: "node_failed", nodeId: s.nodeId, stepId: s.id, error: s.error ?? "", at: s.finishedAt ?? s.startedAt });
+            const usage = storedUsage(s);
+            if (s.status === "succeeded") send({ type: "node_finished", nodeId: s.nodeId, stepId: s.id, output: s.output, at: s.finishedAt ?? s.startedAt, durationMs: (s.finishedAt ?? s.startedAt) - s.startedAt, ...(usage ? { usage } : {}) });
+            if (s.status === "failed") send({ type: "node_failed", nodeId: s.nodeId, stepId: s.id, error: s.error ?? "", at: s.finishedAt ?? s.startedAt, ...(usage ? { usage } : {}) });
           }
           const status = run.status === "running" || run.status === "queued" ? "failed" : run.status;
-          send({ type: "run_finished", status, output: run.output, error: run.error ?? (run.status === "running" ? "Run was interrupted (server restarted)" : undefined), at: run.finishedAt ?? Date.now() });
+          send({ type: "run_finished", status, output: run.output, error: run.error ?? (run.status === "running" ? "Run was interrupted (server restarted)" : undefined), at: run.finishedAt ?? Date.now(), usage: storedUsage(run) });
         } catch {
           send({ type: "run_finished", status: "failed", error: "Run not found", at: Date.now() });
         }

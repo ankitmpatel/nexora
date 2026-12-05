@@ -26,12 +26,23 @@ export interface WorkflowGraph {
 export type RunEvent =
   | { type: "run_started"; runId: string; at: number }
   | { type: "node_started"; nodeId: string; nodeType: string; stepId: string; input: unknown; at: number }
-  | { type: "node_finished"; nodeId: string; stepId: string; output: unknown; at: number; durationMs: number }
+  | { type: "node_finished"; nodeId: string; stepId: string; output: unknown; at: number; durationMs: number; usage?: StepUsage }
   | { type: "node_warning"; nodeId: string; message: string; at: number }
-  | { type: "node_failed"; nodeId: string; stepId: string; error: string; at: number }
+  | { type: "node_failed"; nodeId: string; stepId: string; error: string; at: number; usage?: StepUsage }
   | { type: "token"; nodeId: string; text: string }
   | { type: "tool_started"; nodeId: string; tool: string; input: unknown; at: number }
   | { type: "tool_finished"; nodeId: string; tool: string; output: unknown; at: number }
-  | { type: "run_finished"; status: "succeeded" | "failed" | "cancelled"; output?: unknown; error?: string; at: number };
+  | { type: "run_finished"; status: "succeeded" | "failed" | "cancelled"; output?: unknown; error?: string; at: number; usage?: StepUsage };
+
+/** Tokens and cost of a step or run, sent with node_finished / run_finished. Cost is null when no call had a price. */
+export interface StepUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  llmCalls: number;
+  costUsd: number | null;
+  costIncomplete: boolean;
+}
 
 export type ProviderId = "anthropic" | "openai" | "ollama";

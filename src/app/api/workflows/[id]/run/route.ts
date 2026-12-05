@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { NextRequest } from "next/server";
-import { HttpError, assertWorkflowAccess, keyRoute, readJson, requestApiKey } from "@/lib/api";
+import { HttpError, assertWorkflowAccess, keyRoute, readJson, requestActor, requestApiKey } from "@/lib/api";
 import { getWorkflow } from "@/lib/repo";
 import { startRun } from "@/engine/run";
 import { GraphValidationError } from "@/engine/compile";
@@ -21,7 +21,7 @@ export const POST = keyRoute(async (req: NextRequest, ctx: RouteContext<"/api/wo
   if (errors.length) throw new HttpError(422, "Workflow has errors", errors);
   const body = RunBody.parse(await readJson(req));
   try {
-    const { runId, done } = startRun({ workflowId: id, input: body.input ?? {}, sessionId: body.sessionId, trigger: requestApiKey(req) ? "api" : "manual" });
+    const { runId, done } = startRun({ workflowId: id, input: body.input ?? {}, sessionId: body.sessionId, trigger: requestApiKey(req) ? "api" : "manual", actor: requestActor(req) });
     if (body.wait) return await done;
     return { runId };
   } catch (e) {

@@ -1,7 +1,10 @@
 import { nanoid } from "nanoid";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db/client";
+import type { RunActor } from "@/db/schema";
 import { cancelRun, emit, getSignal, openChannel } from "./bus";
+import { AuditLog, digest, sha256, canonicalJson } from "./audit";
+import { RunTracer, addTotals, toStepUsage, usageColumns, type UsageTotals } from "./trace";
 import { compileWorkflow, NODE_TAG_PREFIX, type StreamEventLike } from "./compile";
 import type { RunContext } from "./context";
 import type { WorkflowStateType } from "./state";
@@ -15,13 +18,21 @@ export interface StartRunOptions {
   sessionId?: string;
   depth?: number;
   parentSignal?: AbortSignal;
+  /** Who started the run. Defaults from the trigger (cron, webhook) when left out. */
+  actor?: RunActor;
+  /** For sub-workflow runs: the run and step that called this one. */
+  parent?: { runId: string; stepId?: string };
 }
+
+export type { RunActor };
 
 export interface RunOutcome {
   runId: string;
   status: "succeeded" | "failed" | "cancelled";
   output?: unknown;
   error?: string;
+  /** Tokens and cost, sub-workflow runs included. */
+  usage: UsageTotals;
 }
 
 const MAX_DEPTH = 5;
@@ -78,14 +89,50 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
   const sessionId = (opts.sessionId || "default").slice(0, 100);
   const input = opts.input ?? {};
   const runId = nanoid();
+  const trigger = opts.trigger ?? "manual";
+  const actor: RunActor | undefined =
+    opts.actor ?? (trigger === "cron" ? { type: "cron" } : trigger === "webhook" ? { type: "webhook" } : opts.parent ? { type: "workflow", id: opts.parent.runId } : undefined);
+  const traced = wf.traceEnabled;
+  const audited = wf.auditEnabled;
   ensureSession(agent.id, sessionId);
   db.insert(schema.runs)
-    .values({ id: runId, workflowId: wf.id, status: "running", trigger: opts.trigger ?? "manual", sessionId, input })
+    .values({
+      id: runId,
+      workflowId: wf.id,
+      status: "running",
+      trigger,
+      sessionId,
+      input,
+      parentRunId: opts.parent?.runId ?? null,
+      parentStepId: opts.parent?.stepId ?? null,
+      traced,
+      audited,
+      // IP and user agent only go in the audit trail.
+      actor: actor && !audited ? { ...actor, ip: undefined, userAgent: undefined } : (actor ?? null),
+      workflowVersion: wf.version,
+      graphSnapshot: audited ? wf.graph : null,
+    })
     .run();
 
   const channel = openChannel(runId);
   const signal = channel.controller.signal;
   opts.parentSignal?.addEventListener("abort", () => cancelRun(runId), { once: true });
+
+  const audit = audited ? new AuditLog(runId) : undefined;
+  const tracer = new RunTracer(runId, { persistSpans: traced, audit });
+  audit?.append("run.started", {
+    workflowId: wf.id,
+    workflowName: wf.name,
+    workflowVersion: wf.version,
+    graphSha256: sha256(canonicalJson(wf.graph)),
+    agentId: agent.id,
+    defaults: { provider: agent.defaultProvider, model: agent.defaultModel },
+    trigger,
+    actor: actor ?? null,
+    sessionId,
+    parentRunId: opts.parent?.runId ?? null,
+    input: digest(input),
+  });
 
   const runCtx: RunContext = {
     runId,
@@ -96,10 +143,27 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
     depth,
     signal,
     emit: (e) => emit(runId, e),
-    callWorkflow: async (workflowId, childInput) => {
+    tracer,
+    audit,
+    callWorkflow: async (workflowId, childInput, from) => {
       if (depth + 1 > MAX_DEPTH) throw new Error(`Workflow nesting limit (${MAX_DEPTH}) reached`);
-      const child = startRun({ workflowId, input: childInput, trigger: "workflow", sessionId, depth: depth + 1, parentSignal: signal });
+      const child = startRun({
+        workflowId,
+        input: childInput,
+        trigger: "workflow",
+        sessionId,
+        depth: depth + 1,
+        parentSignal: signal,
+        parent: { runId, stepId: from?.stepId },
+        actor: { type: "workflow", id: runId, label: wf.name },
+      });
+      const childName = db.select({ name: schema.workflows.name }).from(schema.workflows).where(eq(schema.workflows.id, workflowId)).get()?.name ?? workflowId;
+      const finished = from?.stepId ? tracer.startChildRun(from.stepId, { runId: child.runId, workflowId, name: childName, toolCallId: from.toolCallId, input: childInput }) : undefined;
+      audit?.append("subrun.started", { childRunId: child.runId, workflowId, workflowName: childName, input: digest(childInput) }, { stepId: from?.stepId });
       const outcome = await child.done;
+      if (finished) finished(outcome);
+      else addTotals(tracer.run, outcome.usage);
+      audit?.append("subrun.finished", { childRunId: child.runId, status: outcome.status, usage: toStepUsage(outcome.usage), ...(outcome.error ? { error: outcome.error } : {}) }, { stepId: from?.stepId });
       if (outcome.status !== "succeeded") throw new Error(`Sub-workflow ${outcome.status}: ${outcome.error ?? ""}`);
       return outcome.output;
     },
@@ -107,13 +171,29 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
 
   emit(runId, { type: "run_started", runId, at: Date.now() });
 
-  const finish = (outcome: Omit<RunOutcome, "runId">): RunOutcome => {
+  const finish = (outcome: Omit<RunOutcome, "runId" | "usage">): RunOutcome => {
+    if (outcome.status !== "succeeded") tracer.closeOpenSpans(outcome.error ?? `Run ${outcome.status}`);
+    const usage = tracer.run;
+    audit?.append("run.finished", {
+      status: outcome.status,
+      ...(outcome.error ? { error: outcome.error } : {}),
+      output: digest(outcome.output ?? null),
+      usage: toStepUsage(usage),
+      models: usage.models,
+    });
     db.update(schema.runs)
-      .set({ status: outcome.status, output: outcome.output ?? null, error: outcome.error ?? null, finishedAt: Date.now() })
+      .set({
+        status: outcome.status,
+        output: outcome.output ?? null,
+        error: outcome.error ?? null,
+        finishedAt: Date.now(),
+        ...usageColumns(usage),
+        ...(audit ? { auditHash: audit.lastHash } : {}),
+      })
       .where(eq(schema.runs.id, runId))
       .run();
-    emit(runId, { type: "run_finished", status: outcome.status, output: outcome.output, error: outcome.error, at: Date.now() });
-    return { runId, ...outcome };
+    emit(runId, { type: "run_finished", status: outcome.status, output: outcome.output, error: outcome.error, at: Date.now(), usage: toStepUsage(usage) });
+    return { runId, ...outcome, usage };
   };
 
   const done = (async (): Promise<RunOutcome> => {
@@ -125,7 +205,7 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
 
       const stream = compiled.streamEvents(
         { input },
-        { version: "v2", recursionLimit: wf.recursionLimit, signal, configurable: { wfRun: runCtx } },
+        { version: "v2", recursionLimit: wf.recursionLimit, signal, configurable: { wfRun: runCtx }, callbacks: [tracer] },
       );
       for await (const ev of stream as AsyncIterable<StreamEventLike>) {
         if (!rootRunId && ev.event === "on_chain_start") rootRunId = ev.run_id;

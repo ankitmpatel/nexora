@@ -14,7 +14,7 @@ export default async function WorkflowPage({ params }: PageProps<"/workflows/[id
   return (
     <WorkflowEditor
       key={wf.id}
-      meta={{ id: wf.id, agentId: wf.agentId, name: wf.name, description: wf.description, enabled: wf.enabled, recursionLimit: wf.recursionLimit }}
+      meta={{ id: wf.id, agentId: wf.agentId, name: wf.name, description: wf.description, enabled: wf.enabled, recursionLimit: wf.recursionLimit, traceEnabled: wf.traceEnabled, auditEnabled: wf.auditEnabled }}
       agentName={agent.name}
       graph={wf.graph}
       issues={validateGraph(wf.graph)}

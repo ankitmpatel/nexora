@@ -9,6 +9,8 @@ import { defaultConfig } from "./nodes/meta";
 import { resolveConfig, unresolvedRefs, type TemplateScope } from "./template";
 import { reachableFrom, validateGraph } from "./validate";
 import type { NodeExecContext, NodeResult, RunContext } from "./context";
+import { digest } from "./audit";
+import { emptyTotals, toStepUsage, usageColumns, type UsageTotals } from "./trace";
 
 /** LangGraph node names: avoid ':' and '|' (used in checkpoint namespaces) and state channel names. */
 export const lgName = (nodeId: string) => `n_${nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
@@ -75,6 +77,19 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       .run();
     run.emit({ type: "node_started", nodeId: node.id, nodeType: node.type, stepId, input: truncateForLog({ prev: scope.prev }, 4000), at: startedAt });
     for (const message of warnings) run.emit({ type: "node_warning", nodeId: node.id, message, at: startedAt });
+    run.audit?.append("step.started", { nodeType: node.type, label: node.data?.label ?? null, prev: digest(scope.prev), config: digest(resolved), ...(warnings.length ? { warnings } : {}) }, { stepId, nodeId: node.id });
+
+    /** Tokens and cost so far, from the tracer; executors that report usage themselves are the fallback. */
+    const usageNow = (reported?: NodeResult["usage"]): UsageTotals => {
+      const traced = run.tracer.stepTotals(stepId);
+      if (traced?.llmCalls) return traced;
+      const t = emptyTotals();
+      if (reported) {
+        t.inputTokens = reported.inputTokens ?? 0;
+        t.outputTokens = reported.outputTokens ?? 0;
+      }
+      return t;
+    };
 
     try {
       if (run.signal?.aborted) throw new Error("Run cancelled");
@@ -85,7 +100,7 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
             callbacks: config.callbacks,
             signal: run.signal,
             tags: [`${NODE_TAG_PREFIX}${node.id}`],
-            metadata: { wf_node: node.id, wf_run: run.runId },
+            metadata: { wf_node: node.id, wf_run: run.runId, wf_step: stepId },
           },
         },
         resolved,
@@ -95,24 +110,36 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       if (rawConfig.continueOnError && !run.signal?.aborted) {
         result = { output: { error: message } };
       } else {
-        db.update(schema.runSteps).set({ status: "failed", error: message, finishedAt: Date.now() }).where(eq(schema.runSteps.id, stepId)).run();
-        run.emit({ type: "node_failed", nodeId: node.id, stepId, error: message, at: Date.now() });
+        // Calls made before the failure still cost money: keep their tokens on the step.
+        const usage = usageNow();
+        db.update(schema.runSteps)
+          .set({ status: "failed", error: message, finishedAt: Date.now(), ...(usage.llmCalls ? { ...usageColumns(usage), models: usage.models } : {}) })
+          .where(eq(schema.runSteps.id, stepId))
+          .run();
+        run.emit({ type: "node_failed", nodeId: node.id, stepId, error: message, at: Date.now(), ...(usage.llmCalls ? { usage: toStepUsage(usage) } : {}) });
+        run.audit?.append("step.failed", { error: message, durationMs: Date.now() - startedAt, ...(usage.llmCalls ? { usage: toStepUsage(usage) } : {}) }, { stepId, nodeId: node.id });
         throw err instanceof Error ? Object.assign(err, { nodeId: node.id }) : new Error(message);
       }
     }
 
     const finishedAt = Date.now();
+    const usage = usageNow(result.usage);
+    const hasUsage = usage.llmCalls > 0 || usage.inputTokens > 0 || usage.outputTokens > 0;
     db.update(schema.runSteps)
       .set({
         status: "succeeded",
         output: truncateForLog(result.output),
-        inputTokens: result.usage?.inputTokens ?? null,
-        outputTokens: result.usage?.outputTokens ?? null,
+        ...(hasUsage ? { ...usageColumns(usage), models: usage.models.length ? usage.models : null } : {}),
         finishedAt,
       })
       .where(eq(schema.runSteps.id, stepId))
       .run();
-    run.emit({ type: "node_finished", nodeId: node.id, stepId, output: truncateForLog(result.output, 8000), at: finishedAt, durationMs: finishedAt - startedAt });
+    run.emit({ type: "node_finished", nodeId: node.id, stepId, output: truncateForLog(result.output, 8000), at: finishedAt, durationMs: finishedAt - startedAt, ...(hasUsage ? { usage: toStepUsage(usage) } : {}) });
+    run.audit?.append(
+      "step.finished",
+      { output: digest(result.output), durationMs: finishedAt - startedAt, ...(result.route !== undefined ? { route: result.route } : {}), ...(hasUsage ? { usage: toStepUsage(usage), models: usage.models } : {}) },
+      { stepId, nodeId: node.id },
+    );
 
     const update: WorkflowStateUpdate = {
       outputs: { [node.id]: result.output },

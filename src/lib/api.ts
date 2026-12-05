@@ -4,6 +4,7 @@ import { SESSION_COOKIE } from "@/lib/auth/constants";
 import { getRequestSession, isCrossOrigin, readSessionToken, sessionCookie, type SessionUser } from "@/lib/auth/session";
 import { AuthError } from "@/lib/auth/users";
 import { keyAllowsWorkflow, readBearer, validateApiKey, type ApiKeyAuth } from "@/lib/auth/apiKeys";
+import type { RunActor } from "@/db/schema";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
@@ -112,6 +113,23 @@ export function requireAdmin(req: Request): SessionUser {
   const s = currentSession(req);
   if (s.user.role !== "admin") throw new HttpError(403, "Only admins can do this");
   return s;
+}
+
+/** The client's address as the proxy in front of the app reports it; empty when there's no proxy. */
+export function clientIp(req: Request): string | undefined {
+  const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  return fwd || req.headers.get("x-real-ip") || undefined;
+}
+
+/** Who is making a request, for run records and audit logs. Call inside route() / keyRoute(). */
+export function requestActor(req: Request): RunActor {
+  const ip = clientIp(req);
+  const userAgent = req.headers.get("user-agent")?.slice(0, 300) || undefined;
+  const key = requestApiKey(req);
+  if (key) return { type: "api_key", id: key.key.id, label: `${key.key.name} (${key.key.prefix}…)`, userId: key.user.id, ip, userAgent };
+  const s = getRequestSession(req);
+  if (s) return { type: "user", id: s.user.id, label: s.user.email, ip, userAgent };
+  return { type: "webhook", ip, userAgent };
 }
 
 export async function readJson(req: Request): Promise<unknown> {

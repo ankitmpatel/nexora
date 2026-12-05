@@ -5,7 +5,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { AlertTriangle, CheckCircle2, Loader2, StickyNote, XCircle } from "lucide-react";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
-import { cn } from "@/components/ui";
+import { cn, formatUsd } from "@/components/ui";
 import { useEditor, type FlowNode as FlowNodeType } from "./store";
 
 function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
@@ -15,6 +15,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   const tokens = useEditor((s) => (s.run.nodeStatus[id] === "running" ? s.run.tokens[id] : undefined));
   const duration = useEditor((s) => s.run.durations[id]);
   const warningCount = useEditor((s) => s.run.warnings[id]?.length ?? 0);
+  const usage = useEditor((s) => s.run.usage[id]);
   if (!meta) return <div className="rounded border border-danger bg-surface p-2 text-xs text-danger">Unknown node: {type}</div>;
 
   const summary = meta.summary?.(data.config ?? {}) ?? "";
@@ -44,6 +45,11 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         {status === "running" && <Loader2 size={13} className="animate-spin text-accent-ink" />}
         {status === "succeeded" && (
           <span className="flex items-center gap-1 text-[10px] text-muted">
+            {usage && usage.costUsd !== null && (
+              <span title={`${usage.inputTokens.toLocaleString()} in · ${usage.outputTokens.toLocaleString()} out · ${usage.llmCalls} LLM call${usage.llmCalls === 1 ? "" : "s"}`}>
+                {formatUsd(usage.costUsd, usage.costIncomplete)} ·
+              </span>
+            )}
             {duration !== undefined && (duration < 1000 ? `${duration}ms` : `${(duration / 1000).toFixed(1)}s`)}
             {warningCount > 0 ? (
               <AlertTriangle size={13} className="text-warning" aria-label="A reference resolved to nothing. Select the node for details." />

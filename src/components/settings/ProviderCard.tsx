@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { Badge, Button, Card, Input, Label, Toggle, api, cn, timeAgo } from "@/components/ui";
 import { setModelCatalog } from "@/components/useModelCatalog";
-import { credentialProblem, type CatalogModel, type ModelCatalog, type ModelUsage, type ProviderStatus } from "@/lib/llm/models";
+import { credentialProblem, type CatalogModel, type ModelCatalog, type ModelPrice, type ModelUsage, type ProviderStatus } from "@/lib/llm/models";
 
 export type PublicSettings = Record<string, { value: string; isSet: boolean; fromEnv: boolean }>;
 
@@ -59,8 +59,72 @@ function UsageList({ usage }: { usage: ModelUsage }) {
   );
 }
 
-function ModelRow({ m, isDefault, onToggle, onRemove }: { m: CatalogModel; isDefault: boolean; onToggle: (v: boolean) => void; onRemove: () => void }) {
+type PriceInput = Partial<Record<keyof ModelPrice, number | null>>;
+
+const usd = (n: number | undefined) => (n === undefined ? "—" : `$${n}`);
+
+function PriceEditor({ m, onSave, onClose }: { m: CatalogModel; onSave: (p: PriceInput) => Promise<void>; onClose: () => void }) {
+  const keys: [keyof ModelPrice, string][] = [
+    ["input", "Input"],
+    ["output", "Output"],
+    ["cacheRead", "Cache read"],
+    ["cacheWrite", "Cache write"],
+  ];
+  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(keys.map(([k]) => [k, m.price?.[k] !== undefined ? String(m.price[k]) : ""])));
+  const num = (v: string) => (v.trim() === "" ? null : Number(v));
+  const bad = keys.some(([k]) => draft[k].trim() !== "" && !(Number(draft[k]) >= 0));
+  const missing = num(draft.input) === null || num(draft.output) === null;
+  const save = async (p: PriceInput) => {
+    await onSave(p);
+    onClose();
+  };
+  return (
+    <div className="mt-1.5 ml-11 space-y-2 rounded-md bg-surface-2/60 px-3 py-2">
+      <div className="text-[11px] text-muted">
+        USD per million tokens. Each call is charged at the price when it finishes, and past runs keep their cost. Without cache prices, cached tokens cost the input price.
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        {keys.map(([k, label]) => (
+          <label key={k} className="space-y-0.5">
+            <span className="text-[11px] text-muted">{label}</span>
+            <Input className="h-7 text-xs" inputMode="decimal" placeholder={k.startsWith("cache") ? "optional" : "0.00"} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="primary" disabled={bad || missing} onClick={() => save(Object.fromEntries(keys.map(([k]) => [k, num(draft[k])])) as PriceInput)}>
+          Save price
+        </Button>
+        {m.priceSource === "custom" && (
+          <Button size="sm" variant="ghost" onClick={() => save({ input: null, output: null, cacheRead: null, cacheWrite: null })}>
+            {m.provider === "anthropic" || m.provider === "ollama" ? "Reset to built-in" : "Clear price"}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        {bad && <span className="text-[11px] text-danger">Prices must be numbers of 0 or more.</span>}
+      </div>
+    </div>
+  );
+}
+
+function PriceButton({ m, onClick }: { m: CatalogModel; onClick: () => void }) {
+  const source = m.priceSource === "custom" ? "set here" : m.priceSource === "free" ? "runs locally" : "built-in list price";
+  const title = m.price
+    ? `Per million tokens: input ${usd(m.price.input)}, output ${usd(m.price.output)}, cache read ${usd(m.price.cacheRead)}, cache write ${usd(m.price.cacheWrite)} (${source}). Click to change.`
+    : "No price: runs that use this model show tokens but no cost. Click to set one.";
+  return (
+    <button type="button" onClick={onClick} title={title} className={cn("shrink-0 rounded px-1.5 py-0.5 font-mono text-[10.5px] hover:bg-surface-2", m.price ? "text-muted" : "text-warning")}>
+      {m.priceSource === "free" ? "free" : m.price ? `${usd(m.price.input)} / ${usd(m.price.output)}` : "set price"}
+      {m.priceSource === "custom" && "*"}
+    </button>
+  );
+}
+
+function ModelRow({ m, isDefault, onToggle, onRemove, onPrice }: { m: CatalogModel; isDefault: boolean; onToggle: (v: boolean) => void; onRemove: () => void; onPrice: (p: PriceInput) => Promise<void> }) {
   const [open, setOpen] = useState(false);
+  const [editPrice, setEditPrice] = useState(false);
   const used = usageCount(m.usage);
   const nodes = m.usage.workflows.reduce((n, w) => n + w.nodes, 0);
   const summary = [
@@ -95,6 +159,7 @@ function ModelRow({ m, isDefault, onToggle, onRemove }: { m: CatalogModel; isDef
         ) : (
           <span className="shrink-0 text-[11px] text-muted/70">unused</span>
         )}
+        <PriceButton m={m} onClick={() => setEditPrice(!editPrice)} />
         {m.source === "custom" && m.inCatalog ? (
           <button type="button" onClick={onRemove} className="rounded p-1 text-muted hover:bg-surface-2 hover:text-danger" title="Remove" aria-label={`Remove ${m.model}`}>
             <Trash2 size={13} />
@@ -108,6 +173,7 @@ function ModelRow({ m, isDefault, onToggle, onRemove }: { m: CatalogModel; isDef
           <UsageList usage={m.usage} />
         </div>
       )}
+      {editPrice && <PriceEditor m={m} onSave={onPrice} onClose={() => setEditPrice(false)} />}
     </div>
   );
 }
@@ -157,6 +223,7 @@ export function ProviderCard({
   };
   const toggleModel = (m: CatalogModel, enabled: boolean) => call(() => api("/api/models", { method: "PATCH", json: { provider: id, model: m.model, enabled } }));
   const removeModel = (m: CatalogModel) => call(() => api("/api/models", { method: "DELETE", json: { provider: id, model: m.model } }));
+  const setPrice = (m: CatalogModel, price: PriceInput) => call(() => api("/api/models", { method: "PATCH", json: { provider: id, model: m.model, price } }));
   const toggleProvider = (enabled: boolean) => call(() => api("/api/models/providers", { method: "PATCH", json: { provider: id, enabled } }));
   const addModel = async () => {
     if (!newModel.trim()) return;
@@ -279,7 +346,7 @@ export function ProviderCard({
           {shown.length ? (
             <div className="divide-y divide-border/60">
               {shown.map((m) => (
-                <ModelRow key={m.model} m={m} isDefault={isDefault(m)} onToggle={(v) => toggleModel(m, v)} onRemove={() => removeModel(m)} />
+                <ModelRow key={m.model} m={m} isDefault={isDefault(m)} onToggle={(v) => toggleModel(m, v)} onRemove={() => removeModel(m)} onPrice={(p) => setPrice(m, p)} />
               ))}
             </div>
           ) : (
@@ -304,7 +371,7 @@ export function ProviderCard({
                   )}
                   <div className="max-h-80 divide-y divide-border/60 overflow-y-auto">
                     {filtered.map((m) => (
-                      <ModelRow key={m.model} m={m} isDefault={isDefault(m)} onToggle={(v) => toggleModel(m, v)} onRemove={() => removeModel(m)} />
+                      <ModelRow key={m.model} m={m} isDefault={isDefault(m)} onToggle={(v) => toggleModel(m, v)} onRemove={() => removeModel(m)} onPrice={(p) => setPrice(m, p)} />
                     ))}
                     {!filtered.length && <p className="px-4 py-2 text-xs text-muted">No match.</p>}
                   </div>

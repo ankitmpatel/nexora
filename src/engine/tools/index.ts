@@ -119,7 +119,7 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
       const name = `workflow_${wf.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || wf.id}`;
       out.push(
         tool(
-          async ({ input }) => {
+          async ({ input }, config) => {
             let payload: unknown = { text: input };
             try {
               const parsed = JSON.parse(input);
@@ -127,7 +127,10 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
             } catch {
               /* plain text */
             }
-            return asText(await opts.run.callWorkflow(wf.id, payload));
+            // Tell the run which step (and tool call) this is, so the sub-run's cost lands there.
+            const stepId = config?.metadata?.wf_step;
+            const toolCallId = (config as { toolCall?: { id?: string } } | undefined)?.toolCall?.id;
+            return asText(await opts.run.callWorkflow(wf.id, payload, { stepId: typeof stepId === "string" ? stepId : undefined, toolCallId }));
           },
           {
             name,

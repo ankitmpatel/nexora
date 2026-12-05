@@ -6,6 +6,7 @@ import { getSetting } from "@/lib/settings";
 import { HttpError } from "@/lib/api";
 import { fetchProviderModels, ollamaBaseUrl, openAiBaseUrl, type DiscoveredModel } from "./discovery";
 import { ProviderConfigError } from "./errors";
+import { builtinPrice } from "./pricing";
 import {
   MODEL_SUGGESTIONS,
   PROVIDER_IDS,
@@ -109,17 +110,26 @@ export function getCatalog(): ModelCatalog {
     if (!isProvider(r.provider)) continue;
     const k = key(r.provider, r.model);
     seen.add(k);
-    models.push({ provider: r.provider, model: r.model, label: r.label, enabled: r.enabled, source: r.source, available: r.available, inCatalog: true, usage: usage.get(k) ?? empty() });
+    models.push({ provider: r.provider, model: r.model, label: r.label, enabled: r.enabled, source: r.source, available: r.available, inCatalog: true, usage: usage.get(k) ?? empty(), ...catalogPrice(r) });
   }
   // Referenced somewhere but not in the catalog (typed in a node, or set by the assistant).
   for (const [k, u] of usage) {
     if (seen.has(k)) continue;
     const [provider, model] = k.split("\u0000");
-    if (isProvider(provider)) models.push({ provider, model, label: "", enabled: false, source: "custom", available: null, inCatalog: false, usage: u });
+    if (isProvider(provider)) models.push({ provider, model, label: "", enabled: false, source: "custom", available: null, inCatalog: false, usage: u, ...catalogPrice({ provider, model }) });
   }
   models.sort((a, b) => a.provider.localeCompare(b.provider) || Number(b.enabled) - Number(a.enabled) || a.model.localeCompare(b.model));
   const provider = getSetting("default_provider")!;
   return { providers, models, defaults: { provider: isProvider(provider) ? provider : "anthropic", model: getSetting("default_model")! } };
+}
+
+/** Mirrors priceFor() in pricing.ts, from a row already loaded. */
+function catalogPrice(r: { provider: string; model: string; inputPrice?: number | null; outputPrice?: number | null; cacheReadPrice?: number | null; cacheWritePrice?: number | null }): Pick<CatalogModel, "price" | "priceSource"> {
+  if (r.inputPrice != null && r.outputPrice != null) {
+    return { price: { input: r.inputPrice, output: r.outputPrice, cacheRead: r.cacheReadPrice ?? undefined, cacheWrite: r.cacheWritePrice ?? undefined }, priceSource: "custom" };
+  }
+  const builtin = builtinPrice(r.provider, r.model);
+  return { price: builtin, priceSource: builtin ? (r.provider === "ollama" ? "free" : "builtin") : null };
 }
 
 function assertProvider(provider: string): asserts provider is ProviderId {

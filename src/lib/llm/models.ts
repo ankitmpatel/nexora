@@ -7,7 +7,32 @@ export const MODEL_SUGGESTIONS: Record<ProviderId, string[]> = {
   ollama: ["llama3.2", "qwen2.5", "mistral"],
 };
 
-export const EMBEDDING_PROVIDER_IDS = ["local", "openai", "ollama"] as const;
+/** Metadata keys every chat model call carries, so traces know which model to price (engine/trace.ts). */
+export const MODEL_METADATA = { provider: "wf_provider", model: "wf_model" } as const;
+
+/** USD per million tokens. Cache prices are optional: without them cached tokens cost the input price. */
+export interface ModelPrice {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+/**
+ * Anthropic list prices (first-party API, checked 2026-11). Cache writes are the 5-minute TTL rate,
+ * 1.25× input. Long-context tiers aren't modelled (Haiku 5.5 is $0.50 / $2.50 past 100K input tokens).
+ * OpenAI-compatible hosts vary, so their prices are set per model in Settings → Models.
+ */
+export const BUILTIN_PRICES: Record<string, Record<string, ModelPrice>> = {
+  anthropic: {
+    "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
+    "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125 },
+  },
+};
+
+export const EMBEDDING_PROVIDER_IDS =["local", "openai", "ollama"] as const;
 export type EmbeddingProviderId = (typeof EMBEDDING_PROVIDER_IDS)[number];
 
 export const EMBEDDING_PROVIDERS: { id: EmbeddingProviderId; label: string }[] = [
@@ -80,6 +105,9 @@ export interface CatalogModel {
   /** False for a model that agents or workflows reference but the catalog doesn't hold. */
   inCatalog: boolean;
   usage: ModelUsage;
+  /** The price runs are charged at, and where it comes from; null = unknown, so runs show no cost for it. */
+  price: ModelPrice | null;
+  priceSource: "custom" | "builtin" | "free" | null;
 }
 
 export interface ModelCatalog {

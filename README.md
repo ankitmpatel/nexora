@@ -78,6 +78,21 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 - **Webhook**: `POST /api/hooks/:workflowId?wait=true&session=abc`. If the trigger has a secret, send it in the `x-webhook-secret` header.
 - **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is saved.
 
+## Observability: tokens, cost, traces and audit
+
+**Always on.** Every step records its input, cache-read, cache-write and output tokens, its number of LLM calls, the models it called, and its cost in USD. The run totals these, sub-workflow runs included: a step that calls another workflow is charged for it. The editor shows the cost on each node and in the console, the history lists tokens and cost per run, and **Workflow settings → Observability** shows the last 30 days (runs, failures, cost, tokens, average duration).
+
+**Pricing.** Each call is priced when it finishes, so a later price change doesn't rewrite past runs. Claude models have built-in list prices, and Ollama models are free. Set or override any model's price (USD per million tokens, cache prices optional) by clicking the price next to the model in **Settings → Models & providers**. Calls to a model with no price still count tokens, and their cost shows as "no price", or with a `+` when it's partial.
+
+Two switches in **Workflow settings → Observability** apply to new runs:
+
+- **Record traces** saves every LLM call (prompt messages, tools offered, response, stop reason, latency, time to first token, tokens, cost), every tool call (input, output, errors) and every sub-workflow run (linked to the tool call that started it). The run page shows them as a timeline waterfall with a details pane. Prompts and responses are stored in `data/app.db`, so leave this off for workflows whose data shouldn't be kept.
+- **Audit log** records who started the run (user, API key, webhook or cron, with IP and user agent), the workflow version, and a snapshot of the graph that ran. It also keeps an append-only log of the run: run, step, LLM, tool and sub-run events, with SHA-256 digests of inputs and outputs. Each event's hash covers the one before it, and the last hash is stored on the run, so an edited, reordered or deleted event is detected. The run page's **Audit log** tab verifies the chain and exports it as JSON (`GET /api/runs/:id/audit?download=1`).
+
+Without the audit log, runs still record who started them, but not their IP or user agent.
+
+API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
+
 ## Memory & RAG
 
 - LLM and Agent nodes with **Conversation memory** turned on store their messages in the LangGraph `SqliteSaver`. Each thread is keyed `agentId:sessionId:memoryKey`, and nodes that share a memory key share history. You can view and clear sessions on the agent's page.

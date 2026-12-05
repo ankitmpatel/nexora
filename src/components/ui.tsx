@@ -156,3 +156,20 @@ export function duration(start?: number | null, end?: number | null) {
   const ms = end - start;
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
+
+/** USD for display: more decimals for the tiny amounts single LLM calls cost. `+` = some calls had no price. */
+export function formatUsd(v: number | null | undefined, incomplete = false) {
+  if (v === null || v === undefined) return incomplete ? "no price" : "—";
+  const s = v === 0 ? "$0" : v < 0.0001 ? "<$0.0001" : v < 0.01 ? `$${v.toFixed(4)}` : v < 1 ? `$${v.toFixed(3)}` : `$${v.toFixed(2)}`;
+  return incomplete ? `${s}+` : s;
+}
+
+export function formatTokens(n: number | null | undefined) {
+  if (!n) return "0";
+  return n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k` : `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+export function formatMs(ms: number | null | undefined) {
+  if (ms === null || ms === undefined) return "";
+  return ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+}

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ExternalLink, History, Play, Square, Wrench } from "lucide-react";
-import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, timeAgo } from "@/components/ui";
+import { Activity, ChevronDown, ExternalLink, History, Play, ShieldCheck, Square, Wrench } from "lucide-react";
+import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd, timeAgo } from "@/components/ui";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { useEditor } from "./store";
 
@@ -15,6 +15,13 @@ interface RunRow {
   error: string | null;
   startedAt: number;
   finishedAt: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  llmCalls: number;
+  costUsd: number | null;
+  costIncomplete: boolean;
+  traced: boolean;
+  audited: boolean;
 }
 
 export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (input: unknown, sessionId: string) => void; onCancel: () => void; onLoadRun: (runId: string) => void; onClose: () => void }) {
@@ -71,6 +78,15 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
             </Link>
           </span>
         )}
+        {run.total && run.total.llmCalls > 0 && (
+          <span
+            className="text-xs text-muted"
+            title={`${run.total.inputTokens.toLocaleString()} input tokens (${run.total.cacheReadTokens.toLocaleString()} cached) · ${run.total.outputTokens.toLocaleString()} output tokens`}
+          >
+            {run.total.llmCalls} LLM call{run.total.llmCalls === 1 ? "" : "s"} · {formatTokens(run.total.inputTokens + run.total.outputTokens)} tok ·{" "}
+            <span className="font-medium text-fg">{formatUsd(run.total.costUsd, run.total.costIncomplete)}</span>
+          </span>
+        )}
         <button onClick={onClose} className="ml-auto rounded p-1 text-muted hover:bg-surface-2" aria-label="Close run panel">
           <ChevronDown size={14} />
         </button>
@@ -86,7 +102,11 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
               <Badge>{r.trigger}</Badge>
               <span className="font-mono text-muted">{r.sessionId}</span>
               <span className="min-w-0 flex-1 truncate text-danger">{r.error}</span>
-              <span className="text-muted">{duration(r.startedAt, r.finishedAt)}</span>
+              {r.traced && <Activity size={11} className="shrink-0 text-accent-ink" aria-label="Traced" />}
+              {r.audited && <ShieldCheck size={11} className="shrink-0 text-accent-ink" aria-label="Audited" />}
+              <span className="w-24 text-right text-muted">{r.llmCalls ? `${formatTokens(r.inputTokens + r.outputTokens)} tok` : ""}</span>
+              <span className="w-16 text-right">{r.llmCalls ? formatUsd(r.costUsd, r.costIncomplete) : ""}</span>
+              <span className="w-12 text-right text-muted">{duration(r.startedAt, r.finishedAt)}</span>
               <span className="w-16 text-right text-muted" suppressHydrationWarning>{timeAgo(r.startedAt)}</span>
             </button>
           ))}

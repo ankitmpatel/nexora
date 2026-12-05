@@ -2,6 +2,8 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import type { WorkflowGraph, WorkflowNode, RunEvent } from "./types";
 import type { TemplateScope } from "./template";
 import type { WorkflowStateType } from "./state";
+import type { RunTracer } from "./trace";
+import type { AuditLog } from "./audit";
 
 /** Per-run context, passed to the compiled graph via config.configurable.wfRun */
 export interface RunContext {
@@ -13,8 +15,12 @@ export interface RunContext {
   depth: number; // nesting depth for call_workflow
   emit: (e: RunEvent) => void;
   signal?: AbortSignal;
-  /** Run another workflow to completion and return its output. */
-  callWorkflow: (workflowId: string, input: unknown) => Promise<unknown>;
+  /** Run another workflow to completion and return its output. Its tokens and cost count toward `stepId`. */
+  callWorkflow: (workflowId: string, input: unknown, from?: { stepId?: string; toolCallId?: string }) => Promise<unknown>;
+  /** Totals tokens and cost per step; records spans when the workflow has tracing on. */
+  tracer: RunTracer;
+  /** Set when the workflow has auditing on. */
+  audit?: AuditLog;
 }
 
 export interface NodeExecContext {
