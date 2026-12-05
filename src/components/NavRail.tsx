@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bot, BookOpen, LogOut, Plug, Settings } from "lucide-react";
+import type { Theme } from "@/lib/theme";
 import { LogoMark } from "./Logo";
+import { ThemeToggle } from "./ThemeToggle";
 import { api, cn } from "./ui";
 
 const ITEMS = [
@@ -16,7 +18,7 @@ const ITEMS = [
 const initials = (name: string, email: string) =>
   (name.trim() ? name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]) : [email[0]]).join("").toUpperCase();
 
-export function NavRail({ user }: { user: { name: string; email: string } }) {
+export function NavRail({ user, theme }: { user: { name: string; email: string }; theme: Theme }) {
   const pathname = usePathname();
   const signOut = async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -48,6 +50,7 @@ export function NavRail({ user }: { user: { name: string; email: string } }) {
         );
       })}
       <div className="mt-auto flex flex-col items-center gap-1">
+        <ThemeToggle initial={theme} />
         <Link
           href="/settings#security"
           title={`${user.name || user.email}\n${user.email}`}

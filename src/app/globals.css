@@ -1,8 +1,11 @@
 @import "tailwindcss";
 
-/* Nexora brand: dark-first. Midnight Navy base, Electric Purple primary, Cyan for connections. */
+/* Nexora brand. Light is the default theme; [data-theme="dark"] on <html> switches to the dark one.
+   The root layout sets the attribute from the nexora-theme cookie (see src/lib/theme.ts). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
   /* Brand */
   --brand-purple: #7c3aed;
@@ -13,30 +16,66 @@
   --brand-gradient: linear-gradient(135deg, var(--brand-purple) 0%, #2563eb 55%, var(--brand-cyan) 100%);
 
   /* Surfaces */
+  --bg: #f5f7fb;
+  --surface: #ffffff;
+  --surface-2: #eef1f7;
+  --border: #e2e7f0;
+  --border-strong: #cbd3e1;
+  --field: #ffffff;
+  --overlay: color-mix(in srgb, var(--brand-navy) 40%, transparent);
+
+  /* Text: navy on white, brand slate for secondary text (AA on white). */
+  --text: var(--brand-navy);
+  --text-muted: var(--brand-slate);
+
+  /* Primary */
+  --accent: var(--brand-purple);
+  --accent-hover: #6d28d9;
+  --accent-fg: var(--brand-white);
+  --accent-ink: #6d28d9; /* purple for text and icons */
+  --accent-soft: #f1eafe;
+
+  --highlight: var(--brand-cyan);
+  --success: #16a34a;
+  --danger: #dc2626;
+  --warning: #d97706;
+
+  /* Workflow canvas; glow is how strongly connections glow (a % of cyan) */
+  --canvas: #f8fafc;
+  --canvas-dot: #d3dae6;
+  --edge: color-mix(in srgb, var(--highlight) 75%, var(--border-strong));
+  --glow: 25%;
+  --glow-strong: 45%;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
   --bg: var(--brand-navy);
   --surface: #10162a;
   --surface-2: #172038;
   --border: #1f2840;
   --border-strong: #2e3955;
+  --field: color-mix(in srgb, var(--brand-navy) 60%, transparent);
+  --overlay: rgb(0 0 0 / 0.6);
 
-  /* Text. Brand slate (#64748b) is ~4:1 on navy, under AA for small text, so muted text uses a lighter slate. */
+  /* Brand slate (#64748b) is ~4:1 on navy, under AA for small text, so muted text uses a lighter slate. */
   --text: var(--brand-white);
   --text-muted: #94a3b8;
 
-  /* Primary */
-  --accent: var(--brand-purple);
   --accent-hover: #8b5cf6;
-  --accent-fg: var(--brand-white);
-  --accent-ink: #a78bfa; /* purple for text and icons on dark surfaces */
+  --accent-ink: #a78bfa; /* the brand purple is too dark to read as text on navy */
   --accent-soft: #221b4a;
 
-  --highlight: var(--brand-cyan);
   --success: #34d399;
   --danger: #f87171;
   --warning: #fbbf24;
 
   --canvas: #090d1a;
   --canvas-dot: #1c2440;
+  --edge: color-mix(in srgb, var(--highlight) 60%, var(--border-strong));
+  --glow: 40%;
+  --glow-strong: 75%;
 }
 
 @theme inline {
@@ -47,6 +86,8 @@
   --color-border-strong: var(--border-strong);
   --color-fg: var(--text);
   --color-muted: var(--text-muted);
+  --color-field: var(--field);
+  --color-overlay: var(--overlay);
   --color-slate: var(--brand-slate);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
@@ -105,11 +146,11 @@ body {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* React Flow theming: cyan, softly glowing connections */
+/* React Flow theming: cyan, softly glowing connections in both themes */
 .react-flow {
   --xy-background-color: var(--canvas);
   --xy-background-pattern-dots-color-default: var(--canvas-dot);
-  --xy-edge-stroke-default: color-mix(in srgb, var(--highlight) 60%, var(--border-strong));
+  --xy-edge-stroke-default: var(--edge);
   --xy-edge-stroke-selected-default: var(--highlight);
   --xy-edge-stroke-width-default: 1.75;
   --xy-connectionline-stroke-default: var(--highlight);
@@ -125,12 +166,12 @@ body {
 }
 .react-flow__edge-path,
 .react-flow__connection-path {
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--highlight) 40%, transparent));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--highlight) var(--glow), transparent));
 }
 .react-flow__edge.selected .react-flow__edge-path,
 .react-flow__edge:hover .react-flow__edge-path {
   stroke: var(--highlight);
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) 75%, transparent));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) var(--glow-strong), transparent));
 }
 /* Our "output" node type collides with React Flow's built-in output node styles (150px, border, padding). */
 .react-flow__node.react-flow__node-output,
@@ -162,7 +203,7 @@ body {
 .react-flow__edge.animated .react-flow__edge-path {
   stroke: var(--highlight);
   stroke-width: 2;
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) 80%, transparent));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--highlight) var(--glow-strong), transparent));
 }
 
 @keyframes pulse-ring {

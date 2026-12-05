@@ -8,7 +8,7 @@ export function AuthShell({ title, description, children, footer }: { title: str
       {/* Soft brand glow behind the card */}
       <div
         aria-hidden
-        className="pointer-events-none absolute top-1/2 left-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-25 blur-3xl"
+        className="pointer-events-none absolute top-1/2 left-1/2 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-15 blur-3xl dark:opacity-25"
         style={{ background: "radial-gradient(circle at 30% 40%, var(--brand-purple), transparent 60%), radial-gradient(circle at 70% 60%, var(--brand-cyan), transparent 60%)" }}
       />
       <div className="relative w-full max-w-sm">
@@ -22,7 +22,7 @@ export function AuthShell({ title, description, children, footer }: { title: str
             {description && <p className="mt-1 text-sm text-muted">{description}</p>}
           </div>
         </div>
-        <div className="rounded-2xl border border-border bg-surface/90 p-5 shadow-2xl shadow-black/40 backdrop-blur">{children}</div>
+        <div className="rounded-2xl border border-border bg-surface/90 p-5 shadow-xl shadow-black/5 backdrop-blur dark:shadow-2xl dark:shadow-black/40">{children}</div>
         {footer && <div className="mt-4 text-center text-sm text-muted">{footer}</div>}
       </div>
     </div>

@@ -33,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
 );
 
 const fieldBase =
-  "w-full rounded-lg border border-border bg-bg/60 px-2.5 text-sm text-fg placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:opacity-60";
+  "w-full rounded-lg border border-border bg-field px-2.5 text-sm text-fg placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent disabled:opacity-60";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...p }, ref) {
   return <input ref={ref} className={cn(fieldBase, "h-8", className)} {...p} />;
@@ -91,8 +91,8 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cn("flex max-h-[90vh] w-full flex-col rounded-2xl border border-border bg-surface shadow-2xl shadow-black/50", wide ? "max-w-2xl" : "max-w-md")}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={cn("flex max-h-[90vh] w-full flex-col rounded-2xl border border-border bg-surface shadow-2xl shadow-black/15 dark:shadow-black/50", wide ? "max-w-2xl" : "max-w-md")}>
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded p-1 text-muted hover:bg-surface-2" aria-label="Close">

@@ -25,7 +25,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   return (
     <div
       className={cn(
-        "w-[230px] rounded-xl border bg-surface shadow-md shadow-black/30 transition-shadow",
+        "w-[230px] rounded-xl border bg-surface shadow-sm shadow-black/5 transition-shadow dark:shadow-md dark:shadow-black/30",
         selected ? "border-accent ring-2 ring-accent/30 shadow-[0_0_24px_-6px_var(--accent)]" : "border-border hover:border-border-strong",
         status === "running" && "node-running border-accent",
         status === "succeeded" && "border-success/70",
