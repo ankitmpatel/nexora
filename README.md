@@ -133,4 +133,4 @@ The editor, validation, templating, run logging, streaming, and the workflow ass
 
 - Current Claude models reject sampling parameters, so the temperature setting only applies to OpenAI and Ollama. The default model is `claude-opus-5-5`.
 - `package.json` → `allowScripts` approves the native build scripts for `better-sqlite3` and `esbuild` (npm 11 blocks install scripts by default).
-- There is no authentication: run it locally only.
+- Every page and API route needs a sign-in (see [Authentication](#authentication)), but any signed-in user, members included, can add stdio MCP servers, which run commands on the host. Only give accounts to people you'd trust with a shell on that machine. If you open the app beyond localhost, serve it over HTTPS and set **App URL**.
