@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { Button, Input, Label, Modal, Textarea, api } from "@/components/ui";
 import { ModelPicker } from "@/components/ModelPicker";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "@/lib/llm/models";
+import { loadModelCatalog } from "@/components/useModelCatalog";
 
 export function NewAgentButton() {
   const router = useRouter();
@@ -31,7 +32,16 @@ export function NewAgentButton() {
 
   return (
     <>
-      <Button variant="primary" onClick={() => setOpen(true)}>
+      <Button
+        variant="primary"
+        onClick={() => {
+          setOpen(true);
+          // Start from the default chosen in Settings → Models & providers.
+          loadModelCatalog()
+            .then((c) => (setProvider(c.defaults.provider), setModel(c.defaults.model)))
+            .catch(() => {});
+        }}
+      >
         <Plus size={14} /> New agent
       </Button>
       <Modal

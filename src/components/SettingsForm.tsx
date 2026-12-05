@@ -2,135 +2,183 @@
 
 import { useState } from "react";
 import { Badge, Button, Card, Input, Label, Select, api } from "./ui";
-import { EMBEDDING_PROVIDERS, EMBEDDING_SUGGESTIONS, type EmbeddingProviderId } from "@/lib/llm/models";
+import { ModelPicker } from "./ModelPicker";
+import { loadModelCatalog, useModelCatalog } from "./useModelCatalog";
+import { ProviderCard, type PublicSettings } from "./settings/ProviderCard";
+import { EMBEDDING_PROVIDERS, EMBEDDING_SUGGESTIONS, type EmbeddingProviderId, type ModelCatalog } from "@/lib/llm/models";
 
-type Pub = Record<string, { value: string; isSet: boolean; fromEnv: boolean }>;
+const EMBEDDING_KEYS = ["embedding_provider", "embedding_model", "embedding_api_key", "embedding_base_url"];
 
-const SECRET = ["anthropic_api_key", "openai_api_key", "embedding_api_key"];
+function DefaultModelCard({ catalog, onSave }: { catalog: ModelCatalog; onSave: (patch: Record<string, string>) => Promise<void> }) {
+  const [draft, setDraft] = useState<{ provider: string; model: string } | null>(null);
+  const value = draft ?? catalog.defaults;
+  const changed = draft && (draft.provider !== catalog.defaults.provider || draft.model !== catalog.defaults.model);
+  return (
+    <Card className="space-y-3 p-4">
+      <div>
+        <div className="text-sm font-semibold">Default model</div>
+        <p className="text-xs text-muted">Preselected for new agents. Workflow nodes left on “Agent default” use their agent’s model, which you can change per agent.</p>
+      </div>
+      <ModelPicker provider={value.provider} model={value.model} onChange={(provider, model) => setDraft({ provider, model })} />
+      {changed && (
+        <div className="flex gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!value.model.trim()}
+            onClick={async () => {
+              await onSave({ default_provider: value.provider, default_model: value.model.trim() });
+              await loadModelCatalog(true);
+              setDraft(null);
+            }}
+          >
+            Save default
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}
 
-export function SettingsForm({ initial }: { initial: Pub }) {
+export function SettingsForm({ initial, initialCatalog }: { initial: PublicSettings; initialCatalog: ModelCatalog }) {
+  const catalog = useModelCatalog(initialCatalog) ?? initialCatalog;
   const [settings, setSettings] = useState(initial);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
 
-  const val = (k: string) => (k in edits ? edits[k] : SECRET.includes(k) ? "" : settings[k]?.value ?? "");
+  const val = (k: string) => (k in edits ? edits[k] : k === "embedding_api_key" ? "" : (settings[k]?.value ?? ""));
   const set = (k: string, v: string) => setEdits((e) => ({ ...e, [k]: v }));
 
-  const save = async (patch = edits) => {
-    const res = await api<Pub>("/api/settings", { method: "PUT", json: patch });
+  /** Save some settings; drops just those keys from the pending edits. */
+  const save = async (patch: Record<string, string>) => {
+    const res = await api<PublicSettings>("/api/settings", { method: "PUT", json: patch });
     setSettings(res);
-    setEdits({});
+    setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !(k in patch))));
+  };
+
+  const embPending = Object.fromEntries(Object.entries(edits).filter(([k]) => EMBEDDING_KEYS.includes(k)));
+  const saveEmbeddings = async () => {
+    await save(embPending);
     setMsg("Saved");
     setTimeout(() => setMsg(""), 1500);
   };
 
   const status = (k: string) =>
-    settings[k]?.isSet ? <Badge tone="success">{settings[k].fromEnv ? "from env" : "set"} · {settings[k].value}</Badge> : <Badge>not set</Badge>;
+    settings[k]?.isSet ? (
+      <Badge tone="success">
+        {settings[k].fromEnv ? "from env" : "set"} · {settings[k].value}
+      </Badge>
+    ) : (
+      <Badge>not set</Badge>
+    );
 
   const embProvider = (val("embedding_provider") || "local") as EmbeddingProviderId;
 
+  const ready = catalog.providers.filter((p) => p.enabled && p.configured);
+  const active = catalog.models.filter((m) => m.enabled && ready.some((p) => p.id === m.provider));
+  const broken = catalog.models.filter((m) => m.usage.agents.length + m.usage.workflows.length > 0 && (!m.enabled || !ready.some((p) => p.id === m.provider)));
+
   return (
-    <div className="space-y-4">
-      <Card className="space-y-4 p-4">
-        <div className="text-sm font-semibold">Anthropic</div>
+    <div className="space-y-8">
+      <section className="space-y-4">
         <div>
-          <Label hint={status("anthropic_api_key")}>API key</Label>
-          <div className="flex gap-2">
-            <Input type="password" autoComplete="off" placeholder={settings.anthropic_api_key?.isSet ? "•••••• (leave empty to keep)" : "sk-ant-…"} value={val("anthropic_api_key")} onChange={(e) => set("anthropic_api_key", e.target.value)} />
-            {settings.anthropic_api_key?.isSet && !settings.anthropic_api_key.fromEnv && (
-              <Button variant="ghost" onClick={() => save({ anthropic_api_key: "" })}>
-                Remove
-              </Button>
-            )}
-          </div>
+          <h2 className="text-base font-semibold">Models & providers</h2>
+          <p className="text-sm text-muted">
+            <span className="font-medium text-fg">{active.length}</span> model{active.length === 1 ? "" : "s"} ready to use across{" "}
+            <span className="font-medium text-fg">{ready.length}</span> provider{ready.length === 1 ? "" : "s"}. Enabled models are what the pickers in agents, workflow nodes, and the
+            assistant offer.
+          </p>
+          {broken.length > 0 && (
+            <p className="mt-1 text-sm text-warning">
+              {broken.length} model{broken.length === 1 ? " is" : "s are"} used by agents or workflows but not enabled, or their provider is off or not set up:{" "}
+              {broken.map((m, i) => (
+                <span key={`${m.provider}:${m.model}`}>
+                  {i > 0 && ", "}
+                  <a href={`#provider-${m.provider}`} className="font-mono text-xs underline underline-offset-2">
+                    {m.model}
+                  </a>
+                </span>
+              ))}
+              .
+            </p>
+          )}
         </div>
-      </Card>
 
-      <Card className="space-y-4 p-4">
-        <div className="text-sm font-semibold">OpenAI / OpenAI-compatible</div>
-        <div>
-          <Label hint={status("openai_api_key")}>API key</Label>
-          <div className="flex gap-2">
-            <Input type="password" autoComplete="off" placeholder={settings.openai_api_key?.isSet ? "•••••• (leave empty to keep)" : "sk-…"} value={val("openai_api_key")} onChange={(e) => set("openai_api_key", e.target.value)} />
-            {settings.openai_api_key?.isSet && !settings.openai_api_key.fromEnv && (
-              <Button variant="ghost" onClick={() => save({ openai_api_key: "" })}>
-                Remove
-              </Button>
-            )}
-          </div>
-        </div>
-        <div>
-          <Label hint="Optional: OpenRouter, LM Studio, vLLM…">Base URL</Label>
-          <Input placeholder="https://api.openai.com/v1" value={val("openai_base_url")} onChange={(e) => set("openai_base_url", e.target.value)} />
-        </div>
-      </Card>
+        <DefaultModelCard catalog={catalog} onSave={save} />
 
-      <Card className="space-y-4 p-4">
-        <div className="text-sm font-semibold">Ollama</div>
-        <div>
-          <Label>Base URL</Label>
-          <Input value={val("ollama_base_url")} onChange={(e) => set("ollama_base_url", e.target.value)} />
-        </div>
-      </Card>
+        {catalog.providers.map((p) => (
+          <ProviderCard key={p.id} status={p} catalog={catalog} settings={settings} edits={edits} onEdit={set} onSave={save} />
+        ))}
+      </section>
 
-      <Card className="space-y-4 p-4">
+      <section className="space-y-4">
         <div>
-          <div className="text-sm font-semibold">Embeddings (knowledge bases)</div>
-          <p className="text-xs text-muted">
-            Default for new knowledge bases (each one can be switched later on the Knowledge page). Anthropic and Groq have no embeddings API.
-            Built-in works offline with no key and matches keywords; an embedding model also matches meaning.
+          <h2 className="text-base font-semibold">Embeddings</h2>
+          <p className="text-sm text-muted">
+            Default for new knowledge bases (each one can be switched later on the Knowledge page). Anthropic and Groq have no embeddings API. Built-in works offline with no key and
+            matches keywords; an embedding model also matches meaning.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <Label>Provider</Label>
-            <Select value={embProvider} onChange={(e) => (set("embedding_provider", e.target.value), set("embedding_model", EMBEDDING_SUGGESTIONS[e.target.value as EmbeddingProviderId][0]))}>
-              {EMBEDDING_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div>
-            <Label>Model</Label>
-            <Input list="emb-models" className="font-mono text-xs" disabled={embProvider === "local"} value={val("embedding_model")} onChange={(e) => set("embedding_model", e.target.value)} />
-            <datalist id="emb-models">
-              {EMBEDDING_SUGGESTIONS[embProvider]?.map((m) => <option key={m} value={m} />)}
-            </datalist>
-          </div>
-        </div>
-        {embProvider === "openai" && (
-          <div className="space-y-3 rounded-md border border-border p-3">
-            <p className="text-xs text-muted">
-              Optional. Leave empty to reuse the OpenAI / compatible key and base URL above. Set these when chat uses a provider without embeddings
-              (such as Groq) but embeddings should go to OpenAI, Mistral, Jina, etc.
-            </p>
+        <Card className="space-y-4 p-4">
+          <div className="grid grid-cols-2 gap-2">
             <div>
-              <Label hint={status("embedding_api_key")}>Embeddings API key</Label>
-              <div className="flex gap-2">
-                <Input type="password" autoComplete="off" placeholder={settings.embedding_api_key?.isSet ? "•••••• (leave empty to keep)" : "sk-…"} value={val("embedding_api_key")} onChange={(e) => set("embedding_api_key", e.target.value)} />
-                {settings.embedding_api_key?.isSet && (
-                  <Button variant="ghost" onClick={() => save({ embedding_api_key: "" })}>
-                    Remove
-                  </Button>
-                )}
+              <Label>Provider</Label>
+              <Select value={embProvider} onChange={(e) => (set("embedding_provider", e.target.value), set("embedding_model", EMBEDDING_SUGGESTIONS[e.target.value as EmbeddingProviderId][0]))}>
+                {EMBEDDING_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label>Model</Label>
+              <Input list="emb-models" className="font-mono text-xs" disabled={embProvider === "local"} value={val("embedding_model")} onChange={(e) => set("embedding_model", e.target.value)} />
+              <datalist id="emb-models">
+                {EMBEDDING_SUGGESTIONS[embProvider]?.map((m) => <option key={m} value={m} />)}
+              </datalist>
+            </div>
+          </div>
+          {embProvider === "openai" && (
+            <div className="space-y-3 rounded-md border border-border p-3">
+              <p className="text-xs text-muted">
+                Optional. Leave empty to reuse the OpenAI / compatible key and base URL above. Set these when chat uses a provider without embeddings (such as Groq) but embeddings
+                should go to OpenAI, Mistral, Jina, etc.
+              </p>
+              <div>
+                <Label hint={status("embedding_api_key")}>Embeddings API key</Label>
+                <div className="flex gap-2">
+                  <Input
+                    type="password"
+                    autoComplete="off"
+                    placeholder={settings.embedding_api_key?.isSet ? "•••••• (leave empty to keep)" : "sk-…"}
+                    value={val("embedding_api_key")}
+                    onChange={(e) => set("embedding_api_key", e.target.value)}
+                  />
+                  {settings.embedding_api_key?.isSet && (
+                    <Button variant="ghost" onClick={() => save({ embedding_api_key: "" })}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div>
+                <Label>Embeddings base URL</Label>
+                <Input placeholder="https://api.openai.com/v1" value={val("embedding_base_url")} onChange={(e) => set("embedding_base_url", e.target.value)} />
               </div>
             </div>
-            <div>
-              <Label>Embeddings base URL</Label>
-              <Input placeholder="https://api.openai.com/v1" value={val("embedding_base_url")} onChange={(e) => set("embedding_base_url", e.target.value)} />
-            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <Button variant="primary" size="sm" onClick={saveEmbeddings} disabled={!Object.keys(embPending).length}>
+              Save embeddings
+            </Button>
+            {msg && <span className="text-sm text-success">{msg}</span>}
           </div>
-        )}
-      </Card>
-
-      <div className="flex items-center gap-3">
-        <Button variant="primary" onClick={() => save()} disabled={!Object.keys(edits).length}>
-          Save settings
-        </Button>
-        {msg && <span className="text-sm text-success">{msg}</span>}
-      </div>
+        </Card>
+      </section>
     </div>
   );
 }

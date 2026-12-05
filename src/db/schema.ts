@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, blob, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, blob, index, primaryKey } from "drizzle-orm/sqlite-core";
 import type { WorkflowGraph } from "@/engine/types";
 
 const now = () => Date.now();
@@ -174,6 +174,33 @@ export const mcpServers = sqliteTable("mcp_servers", {
   updatedAt: integer("updated_at").notNull().$defaultFn(now),
 });
 
+/** Per-provider switch and the result of the last connection check. Rows are created on first use. */
+export const llmProviders = sqliteTable("llm_providers", {
+  id: text("id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastError: text("last_error"),
+  checkedAt: integer("checked_at"),
+});
+
+/**
+ * Model catalog. Enabled models are the ones offered in model pickers; "builtin" rows are seeded
+ * suggestions, "discovered" rows came from the provider's model list, "custom" rows were typed in.
+ */
+export const llmModels = sqliteTable(
+  "llm_models",
+  {
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    label: text("label").notNull().default(""),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    source: text("source", { enum: ["builtin", "discovered", "custom"] }).notNull(),
+    /** Still listed by the provider on the last refresh. Null = never checked. */
+    available: integer("available", { mode: "boolean" }),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.model] })],
+);
+
 export type Agent = typeof agents.$inferSelect;
 export type Workflow = typeof workflows.$inferSelect;
 export type Run = typeof runs.$inferSelect;
@@ -182,3 +209,4 @@ export type KnowledgeBase = typeof knowledgeBases.$inferSelect;
 export type KbDocument = typeof kbDocuments.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type McpServer = typeof mcpServers.$inferSelect;
+export type LlmModel = typeof llmModels.$inferSelect;

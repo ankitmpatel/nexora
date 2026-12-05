@@ -4,6 +4,11 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatOllama } from "@langchain/ollama";
 import type { ProviderId } from "@/engine/types";
 import { getSetting } from "@/lib/settings";
+import { ProviderConfigError } from "./errors";
+import { isProviderEnabled } from "./catalog";
+import { providerLabel } from "./models";
+
+export { ProviderConfigError };
 
 export interface ModelSpec {
   provider: ProviderId;
@@ -13,10 +18,11 @@ export interface ModelSpec {
   maxTokens?: number;
 }
 
-export class ProviderConfigError extends Error {}
-
 export function getChatModel(spec: ModelSpec): BaseChatModel {
   const maxTokens = spec.maxTokens ?? 16000;
+  if (!isProviderEnabled(spec.provider)) {
+    throw new ProviderConfigError(`${providerLabel(spec.provider)} is turned off (Settings → Models & providers). Turn it on, or pick a model from another provider.`);
+  }
   switch (spec.provider) {
     case "anthropic": {
       const apiKey = getSetting("anthropic_api_key");

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db/client";
+import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "@/lib/llm/models";
 
 export const SETTING_KEYS = [
   "anthropic_api_key",
@@ -10,6 +11,8 @@ export const SETTING_KEYS = [
   "embedding_model",
   "embedding_api_key",
   "embedding_base_url",
+  "default_provider",
+  "default_model",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -26,6 +29,8 @@ const DEFAULTS: Partial<Record<SettingKey, string>> = {
   ollama_base_url: "http://127.0.0.1:11434",
   embedding_provider: "local",
   embedding_model: "lexical-v1",
+  default_provider: DEFAULT_PROVIDER,
+  default_model: DEFAULT_MODEL,
 };
 
 export function getSetting(key: SettingKey): string | undefined {

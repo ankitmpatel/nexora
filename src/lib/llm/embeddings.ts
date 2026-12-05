@@ -3,7 +3,7 @@ import { OpenAIEmbeddings } from "@langchain/openai";
 import { OllamaEmbeddings } from "@langchain/ollama";
 import { getSetting } from "@/lib/settings";
 import type { EmbeddingProviderId } from "./models";
-import { ProviderConfigError } from "./providers";
+import { ProviderConfigError } from "./errors";
 import { LocalEmbeddings } from "./localEmbeddings";
 
 /**
