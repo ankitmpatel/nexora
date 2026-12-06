@@ -17,7 +17,7 @@ export function ApprovalsView({ initial }: { initial: ApprovalRow[] }) {
     <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
       {pending.length === 0 ? (
         <EmptyState icon={<ShieldCheck size={22} />} title="Nothing waiting">
-          Add an Approval step to a workflow to pause it until someone here approves or rejects.
+          Add an Approval step to a workflow to pause it until someone here approves or rejects. Agents with the Ask a person tool post their questions here too.
         </EmptyState>
       ) : (
         <div className="space-y-3">
@@ -47,9 +47,10 @@ export function ApprovalsView({ initial }: { initial: ApprovalRow[] }) {
           <Card>
             {decided.map((a, i) => (
               <div key={a.id} className={cn("flex items-center gap-3 px-4 py-2 text-sm", i && "border-t border-border")}>
-                <Badge tone={a.status === "approved" ? "success" : a.status === "rejected" || a.status === "expired" ? "danger" : "neutral"}>{a.status}</Badge>
+                <Badge tone={a.status === "approved" || a.status === "answered" ? "success" : a.status === "rejected" || a.status === "expired" ? "danger" : "neutral"}>{a.status}</Badge>
                 <Link href={`/runs/${a.runId}`} className="min-w-0 flex-1 truncate hover:text-accent-ink" title={a.message}>
                   {a.workflowName}: {a.message.split("\n")[0]}
+                  {a.answer && <span className="text-muted"> → {a.answer.split("\n")[0]}</span>}
                 </Link>
                 <span className="shrink-0 text-xs text-muted" suppressHydrationWarning>
                   {a.decidedBy ? `${a.decidedBy} · ` : ""}

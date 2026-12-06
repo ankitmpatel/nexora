@@ -110,7 +110,7 @@ function lookupsText(l: AssistantLookups): string {
   const mcp = l.mcpServers.length
     ? l.mcpServers.map((s) => `"${s.name}" (${s.id})${s.tools.length ? ` tools: ${s.tools.slice(0, 30).join(", ")}${s.tools.length > 30 ? ", …" : ""}` : ""}`).join("; ")
     : "none";
-  return `Knowledge bases: ${list(l.knowledgeBases)}\nOther workflows (for call_workflow, run_workflow, for_each): ${list(l.workflows)}\nMCP servers: ${mcp}`;
+  return `Knowledge bases: ${list(l.knowledgeBases)}\nOther workflows (for call_workflow, run_workflow, for_each): ${list(l.workflows)}\nMCP servers: ${mcp}\nEmail accounts (for the email trigger): ${list(l.emailAccounts ?? [])}`;
 }
 
 export function systemPrompt(draft: Draft, lookups: AssistantLookups): string {

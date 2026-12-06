@@ -183,6 +183,30 @@ export function RunPanel({
                 {(run.approvals ?? []).map((a) => (
                   <ApprovalCard key={a.id} approval={a} label={label(a.nodeId)} compact onDecided={(r) => r.resumed && onResumed(r.runId)} />
                 ))}
+                {(!!run.subruns?.length || !!run.wakeAt) && (
+                  <div className="rounded-lg border border-border bg-bg p-2 text-xs text-muted">
+                    {!!run.subruns?.length && (
+                      <p>
+                        Waiting for {run.subruns.length === 1 ? "a sub-workflow run" : `${run.subruns.length} sub-workflow runs`} to finish:{" "}
+                        {run.subruns.map((id, i) => (
+                          <span key={id}>
+                            {i > 0 && ", "}
+                            <a href={`/runs/${id}`} target="_blank" rel="noreferrer" className="font-mono text-accent-ink hover:underline">
+                              {id.slice(0, 8)}
+                            </a>
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                    {!!run.wakeAt && <p suppressHydrationWarning>Continues at {new Date(run.wakeAt).toLocaleString()}.</p>}
+                    <p className="mt-1">
+                      It continues on its own.{" "}
+                      <button onClick={() => run.runId && onResumed(run.runId)} className="text-accent-ink hover:underline">
+                        Check again
+                      </button>
+                    </p>
+                  </div>
+                )}
               </div>
             ) : running ? (
               <p className="text-sm text-muted">Running…</p>

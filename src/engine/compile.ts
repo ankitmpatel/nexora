@@ -12,6 +12,7 @@ import { reachableFrom, validateGraph } from "./validate";
 import type { NodeExecContext, NodeResult, RunContext } from "./context";
 import { digest } from "./audit";
 import { emptyTotals, toStepUsage, usageColumns, type UsageTotals } from "./trace";
+import type { WaitRequest } from "./waits";
 
 /** LangGraph node names: avoid ':' and '|' (used in checkpoint namespaces) and state channel names. */
 export const lgName = (nodeId: string) => `n_${nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
@@ -68,7 +69,7 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
 
     let resolved: Record<string, unknown>;
     let result: NodeResult;
-    const ctx: Omit<NodeExecContext, "lc"> = { run, node, graph, state, scope, stepId };
+    const ctx: Omit<NodeExecContext, "lc"> = { run, node, graph, state, scope, stepId, resumed: !!resumed };
     try {
       resolved = resolveConfig(rawConfig, scope, rawKeys);
     } catch (e) {
@@ -111,6 +112,8 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
           result = await def.execute(
             {
               ...ctx,
+              // Only the first attempt continues from the pause; a retry starts the step afresh.
+              resumed: ctx.resumed && attempts === 1,
               lc: {
                 callbacks: config.callbacks,
                 signal: run.signal,
@@ -132,11 +135,17 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       }
     } catch (err) {
       if (isGraphInterrupt(err)) {
-        // An Approval step paused the run: not a failure. LangGraph saves the state and stops.
-        const value = (err as GraphInterrupt).interrupts?.[0]?.value as { message?: string } | undefined;
-        db.update(schema.runSteps).set({ status: "waiting" }).where(eq(schema.runSteps.id, stepId)).run();
-        run.emit({ type: "node_waiting", nodeId: node.id, stepId, message: value?.message ?? "", at: Date.now() });
-        run.audit?.append("step.waiting", { message: digest(value?.message ?? "") }, { stepId, nodeId: node.id });
+        // The step paused the run (Approval, a question, a sub-run, a long Delay): not a failure.
+        // LangGraph saves the state and stops. Keep what the step used so far: it counts on from there.
+        const value = (err as GraphInterrupt).interrupts?.[0]?.value as WaitRequest | undefined;
+        const message = waitMessage(value);
+        const usage = usageNow();
+        db.update(schema.runSteps)
+          .set({ status: "waiting", ...(usage.llmCalls ? { ...usageColumns(usage), models: usage.models } : {}) })
+          .where(eq(schema.runSteps.id, stepId))
+          .run();
+        run.emit({ type: "node_waiting", nodeId: node.id, stepId, message, at: Date.now() });
+        run.audit?.append("step.waiting", { kind: value?.kind ?? "approval", message: digest(message) }, { stepId, nodeId: node.id });
         throw err;
       }
       const message = err instanceof Error ? err.message : String(err);
@@ -189,6 +198,21 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
   };
 }
 
+/** What a paused step is waiting for, in words. */
+export function waitMessage(v: WaitRequest | undefined): string {
+  if (!v) return "";
+  if (v.kind === "subrun") return v.children.length === 1 ? "Waiting for a sub-workflow run to finish" : `Waiting for ${v.children.length} sub-workflow runs to finish`;
+  if (v.kind === "timer") return `Waiting until ${new Date(v.until).toISOString()}`;
+  return v.message;
+}
+
+/** Graphs that may pause (Approval, a sub-run that pauses, a long Delay, an agent asking a person) run with a checkpointer. */
+export function canGraphPause(graph: WorkflowGraph): boolean {
+  return graph.nodes.some(
+    (n) => ["approval", "run_workflow", "for_each", "delay"].includes(n.type) || (n.type === "agent" && ((n.data?.config?.tools as string[] | undefined) ?? []).includes("ask_human")),
+  );
+}
+
 /**
  * Compile a canvas graph into a LangGraph StateGraph.
  * - plain edges → addEdge (fan-out runs branches in parallel)
@@ -196,8 +220,6 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
  * - Merge(all) → addEdge([sources], merge) so it waits for every branch
  * - cycles are allowed, bounded by recursionLimit at invoke time
  */
-export const hasApproval = (graph: WorkflowGraph) => graph.nodes.some((n) => n.type === "approval");
-
 export function compileWorkflow(graph: WorkflowGraph, opts: { checkpointer?: BaseCheckpointSaver } = {}) {
   const errors = validateGraph(graph).filter((i) => i.level === "error");
   if (errors.length) throw new GraphValidationError(errors);

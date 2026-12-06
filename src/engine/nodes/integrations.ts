@@ -1,5 +1,6 @@
 import { parseRecipients, sendWorkflowEmail } from "@/lib/email";
 import { fetchPage, webSearch } from "@/lib/web";
+import { assertPublicUrl, hostAllowed } from "@/lib/netguard";
 import type { NodeExecutor } from "../context";
 import { stringify } from "../template";
 import { httpRequest } from "../tools/http";
@@ -50,12 +51,44 @@ export function chatPayload(service: string, text: string): unknown {
   }
 }
 
+/** Where each service's incoming webhooks live. "generic" may be any public host. */
+const WEBHOOK_HOSTS: Record<string, { label: string; hosts: string[] }> = {
+  slack: { label: "Slack", hosts: ["hooks.slack.com"] },
+  discord: { label: "Discord", hosts: ["discord.com", "discordapp.com"] },
+  // Office 365 connectors, and Teams "Workflows" (Power Automate) webhooks.
+  teams: { label: "Teams", hosts: ["webhook.office.com", "outlook.office.com", "logic.azure.com", "api.powerplatform.com"] },
+};
+
+/**
+ * Check a chat webhook URL before posting to it: a named service's URL must be https on that
+ * service's host, and no URL may point into the server's own network (SSRF).
+ */
+export async function checkWebhookUrl(service: string, raw: string): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("The webhook URL is not a valid URL.");
+  }
+  const known = WEBHOOK_HOSTS[service];
+  if (known) {
+    if (url.protocol !== "https:") throw new Error(`${known.label} webhook URLs start with https://.`);
+    if (!hostAllowed(url.hostname, known.hosts)) {
+      throw new Error(`That isn't a ${known.label} webhook URL (expected a host under ${known.hosts.join(", ")}). For any other URL, choose "Other".`);
+    }
+  }
+  return assertPublicUrl(url.toString());
+}
+
 export const chatMessageNode: NodeExecutor = async (ctx, c) => {
-  const url = String(c.webhookUrl ?? "").trim();
-  if (!url) throw new Error("Add the incoming webhook URL.");
+  const raw = String(c.webhookUrl ?? "").trim();
+  if (!raw) throw new Error("Add the incoming webhook URL.");
+  const service = String(c.service ?? "slack");
+  const url = (await checkWebhookUrl(service, raw)).toString();
   const text = stringify(c.text);
   if (!text.trim()) throw new Error("The message is empty.");
-  const res = await httpRequest({ method: "POST", url, body: chatPayload(String(c.service ?? "slack"), text), timeoutMs: 15000, signal: ctx.run.signal });
+  // Redirects aren't followed: a public URL must not bounce the post into the private network.
+  const res = await httpRequest({ method: "POST", url, body: chatPayload(service, text), timeoutMs: 15000, signal: ctx.run.signal, redirect: "manual" });
   if (!res.ok) throw new Error(`The webhook answered HTTP ${res.status}: ${stringify(res.body).slice(0, 300)}`);
   return { output: { status: res.status, ok: res.ok, body: res.body } };
 };

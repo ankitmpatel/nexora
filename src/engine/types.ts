@@ -33,12 +33,14 @@ export type RunEvent =
   | { type: "tool_started"; nodeId: string; tool: string; input: unknown; at: number }
   | { type: "tool_finished"; nodeId: string; tool: string; output: unknown; at: number }
   | { type: "node_waiting"; nodeId: string; stepId: string; message: string; at: number }
-  | { type: "run_waiting"; approvals: PendingApproval[]; at: number; usage?: StepUsage }
+  | { type: "run_waiting"; approvals: PendingApproval[]; subruns?: string[]; wakeAt?: number | null; at: number; usage?: StepUsage }
   | { type: "run_finished"; status: "succeeded" | "failed" | "cancelled"; output?: unknown; error?: string; at: number; usage?: StepUsage };
 
 /** An Approval step a paused run is waiting on. */
 export interface PendingApproval {
   id: string;
+  /** approval: approve / reject. question: an agent asked something and needs a typed answer. */
+  kind: "approval" | "question";
   nodeId: string;
   message: string;
   expiresAt: number | null;
@@ -47,6 +49,8 @@ export interface PendingApproval {
 /** What an Approval step receives when the run resumes. */
 export interface ApprovalDecision {
   approved: boolean;
+  /** The reply, for a question. */
+  answer?: string;
   comment?: string;
   by: string;
   /** Set when nobody decided in time. */

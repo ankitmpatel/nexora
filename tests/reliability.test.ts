@@ -85,11 +85,11 @@ describe("retries and error handling", () => {
 
   it("does not retry the trigger or a delay", async () => {
     const wf = makeWorkflow(agentId, {
-      nodes: [node("t", "trigger"), node("d", "delay", { seconds: 9999, retries: 5, onError: "continue" })],
+      nodes: [node("t", "trigger"), node("d", "delay", { seconds: 31 * 86400, retries: 5, onError: "continue" })],
       edges: [edge("t", "d")],
     });
     const r = await runWorkflow({ workflowId: wf });
-    expect(r.output).toEqual({ error: expect.stringMatching(/at most 10 minutes/) });
+    expect(r.output).toEqual({ error: expect.stringMatching(/at most 30 days/) });
   });
 });
 

@@ -2,7 +2,7 @@ import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import type { Serialized } from "@langchain/core/load/serializable";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ChatGeneration, LLMResult } from "@langchain/core/outputs";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
 import { MODEL_METADATA } from "@/lib/llm/models";
@@ -327,13 +327,17 @@ export class RunTracer extends BaseCallbackHandler {
   // ---- sub-workflow runs ----
 
   /** A child run started by a step: its totals count toward that step, and the span links to it. */
+  /** Seed a step's totals: a resumed step continues counting from what it used before the pause. */
+  seedStep(stepId: string, totals: UsageTotals) {
+    addTotals(this.stepAcc(stepId), totals);
+  }
+
   startChildRun(stepId: string, child: { runId: string; workflowId: string; name: string; toolCallId?: string; input: unknown }) {
-    const id = nanoid();
     const startedAt = Date.now();
     if (this.opts.persistSpans) {
       db.insert(schema.runSpans)
         .values({
-          id,
+          id: nanoid(),
           runId: this.runId,
           stepId,
           parentSpanId: (child.toolCallId && this.toolCallSpans.get(child.toolCallId)) || null,
@@ -346,29 +350,31 @@ export class RunTracer extends BaseCallbackHandler {
         })
         .run();
     }
-    return (outcome: { status: string; output?: unknown; error?: string; usage: UsageTotals }) => {
-      addTotals(this.stepAcc(stepId), outcome.usage);
-      addTotals(this.run, outcome.usage);
-      if (this.opts.persistSpans) {
-        db.update(schema.runSpans)
-          .set({
-            status: outcome.status === "succeeded" ? "succeeded" : "failed",
-            output: clip(outcome.output ?? null),
-            error: outcome.error ?? null,
-            inputTokens: outcome.usage.inputTokens,
-            outputTokens: outcome.usage.outputTokens,
-            cacheReadTokens: outcome.usage.cacheReadTokens,
-            cacheWriteTokens: outcome.usage.cacheWriteTokens,
-            costUsd: outcome.usage.costIncomplete && !outcome.usage.costUsd ? null : outcome.usage.costUsd,
-            finishedAt: Date.now(),
-          })
-          .where(eq(schema.runSpans.id, id))
-          .run();
-      }
-    };
+    return (outcome: { status: string; output?: unknown; error?: string; usage: UsageTotals }) => this.finishChildRun(stepId, child.runId, outcome);
   }
 
-  /** Spans left open by a cancelled or crashed run. */
+  /** A sub-run ended: its cost counts toward the step that started it, and its span closes. Also after a pause and resume. */
+  finishChildRun(stepId: string, childRunId: string, outcome: { status: string; output?: unknown; error?: string; usage: UsageTotals }) {
+    addTotals(this.stepAcc(stepId), outcome.usage);
+    addTotals(this.run, outcome.usage);
+    if (this.opts.persistSpans) {
+      db.update(schema.runSpans)
+        .set({
+          status: outcome.status === "succeeded" ? "succeeded" : "failed",
+          output: clip(outcome.output ?? null),
+          error: outcome.error ?? null,
+          inputTokens: outcome.usage.inputTokens,
+          outputTokens: outcome.usage.outputTokens,
+          cacheReadTokens: outcome.usage.cacheReadTokens,
+          cacheWriteTokens: outcome.usage.cacheWriteTokens,
+          costUsd: outcome.usage.costIncomplete && !outcome.usage.costUsd ? null : outcome.usage.costUsd,
+          finishedAt: Date.now(),
+        })
+        .where(and(eq(schema.runSpans.runId, this.runId), eq(schema.runSpans.childRunId, childRunId)))
+        .run();
+    }
+  }
+
   closeOpenSpans(error: string) {
     for (const span of this.open.values()) this.finishSpan(span, { status: "failed", error });
     this.open.clear();

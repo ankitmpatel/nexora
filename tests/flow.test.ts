@@ -23,7 +23,7 @@ const { cancelRun } = await import("@/engine/bus");
 const { validateGraph } = await import("@/engine/validate");
 const { nodeOutputs, parseCases } = await import("@/engine/nodes/meta");
 const { pickCase } = await import("@/engine/nodes/flow");
-const { chatPayload } = await import("@/engine/nodes/integrations");
+const { chatPayload, checkWebhookUrl } = await import("@/engine/nodes/integrations");
 const { recipientAllowed, parseRecipients } = await import("@/lib/email");
 const { buildTools } = await import("@/engine/tools");
 const { Draft } = await import("@/lib/assistant/draft");
@@ -181,9 +181,9 @@ describe("delay", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
-  it("refuses waits over 10 minutes and bad dates", async () => {
-    const tooLong = makeWorkflow(agentId, { nodes: [node("t", "trigger"), node("d", "delay", { seconds: 601 })], edges: [edge("t", "d")] });
-    expect((await runWorkflow({ workflowId: tooLong })).error).toMatch(/at most 10 minutes/);
+  it("refuses waits over 30 days and bad dates", async () => {
+    const tooLong = makeWorkflow(agentId, { nodes: [node("t", "trigger"), node("d", "delay", { seconds: 31 * 86400 })], edges: [edge("t", "d")] });
+    expect((await runWorkflow({ workflowId: tooLong })).error).toMatch(/at most 30 days/);
     const bad = makeWorkflow(agentId, { nodes: [node("t", "trigger"), node("d", "delay", { mode: "until", until: "soon" })], edges: [edge("t", "d")] });
     expect((await runWorkflow({ workflowId: bad })).error).toMatch(/not a date/);
   });
@@ -209,6 +209,18 @@ describe("notifications", () => {
     expect(chatPayload("slack", "hi")).toEqual({ text: "hi" });
     expect((chatPayload("discord", "x".repeat(3000)) as { content: string }).content).toHaveLength(2000);
     expect(JSON.stringify(chatPayload("teams", "hi"))).toContain("AdaptiveCard");
+  });
+
+  it("only posts chat messages to the service's own hosts, never the private network", async () => {
+    await expect(checkWebhookUrl("slack", "https://evil.example/services/x")).rejects.toThrow(/isn't a Slack webhook URL/);
+    await expect(checkWebhookUrl("slack", "http://hooks.slack.com/services/x")).rejects.toThrow(/https/);
+    await expect(checkWebhookUrl("discord", "https://discord.com.evil.example/api/webhooks/1")).rejects.toThrow(/isn't a Discord/);
+    await expect(checkWebhookUrl("generic", "http://127.0.0.1:8080/hook")).rejects.toThrow(/private network/);
+    await expect(checkWebhookUrl("generic", "http://169.254.169.254/latest")).rejects.toThrow(/private/);
+    await expect(checkWebhookUrl("generic", "not a url")).rejects.toThrow(/not a valid URL/);
+    expect((await checkWebhookUrl("generic", "https://93.184.216.34/hook")).hostname).toBe("93.184.216.34");
+    const wf = makeWorkflow(agentId, { nodes: [node("t", "trigger"), node("c", "chat_message", { service: "generic", webhookUrl: "http://10.0.0.7/hook", text: "hi" })], edges: [edge("t", "c")] });
+    expect((await runWorkflow({ workflowId: wf })).error).toMatch(/private network/);
   });
 
   it("limits who the agent's send_email tool can write to", async () => {

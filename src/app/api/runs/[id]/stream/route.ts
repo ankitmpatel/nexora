@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db/client";
 import { subscribe } from "@/engine/bus";
 import { getRun } from "@/lib/repo";
@@ -75,9 +75,17 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/st
             if (s.status === "waiting") send({ type: "node_waiting", nodeId: s.nodeId, stepId: s.id, message: "", at: s.startedAt });
           }
           if (run.status === "waiting") {
-            // Paused at an Approval step (it survives restarts: the state is in checkpoints.db).
+            // Paused (it survives restarts: the state is in checkpoints.db).
             const pending = db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, "pending"))).all();
-            send({ type: "run_waiting", approvals: pending.map((a) => ({ id: a.id, nodeId: a.nodeId, message: a.message, expiresAt: a.expiresAt })), at: Date.now(), usage: storedUsage(run) });
+            const subruns = db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.parentRunId, id), inArray(schema.runs.status, ["waiting", "running"]))).all().map((r) => r.id);
+            send({
+              type: "run_waiting",
+              approvals: pending.map((a) => ({ id: a.id, kind: a.kind, nodeId: a.nodeId, message: a.message, expiresAt: a.expiresAt })),
+              subruns,
+              wakeAt: run.wakeAt,
+              at: Date.now(),
+              usage: storedUsage(run),
+            });
             return;
           }
           const status = run.status === "running" || run.status === "queued" ? "failed" : run.status;

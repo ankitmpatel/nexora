@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "@/db/client";
 import { startRun } from "@/engine/run";
 import { httpRequest } from "@/engine/tools/http";
-import { getSetting } from "@/lib/settings";
+import { accountForTrigger } from "@/lib/emailAccounts";
 import { kvDelete, kvGet, kvSeen, kvSet } from "@/lib/kv";
 import { getPath, parseFeed } from "@/lib/feed";
 
@@ -70,30 +70,13 @@ export async function checkFeed(workflowId: string): Promise<{ started: string[]
   return { started, skipped, initialized: false };
 }
 
-export interface ImapAccount {
-  host: string;
-  port: number;
-  secure: boolean;
-  user: string;
-  password: string;
-}
-
-export function imapAccount(): ImapAccount | undefined {
-  const host = getSetting("imap_host");
-  const user = getSetting("imap_user");
-  const password = getSetting("imap_password");
-  if (!host || !user || !password) return undefined;
-  return { host, user, password, port: Number(getSetting("imap_port")) || 993, secure: getSetting("imap_secure") !== "false" };
-}
-
 /**
  * Check the IMAP folder for unread messages and start one run per message that passes the filters.
  * Started messages are marked read. Filtered-out messages are left unread but not looked at again.
  */
 export async function checkEmail(workflowId: string): Promise<{ started: string[]; skipped: number }> {
-  const account = imapAccount();
-  if (!account) throw new Error("Email is not set up. Add the IMAP account in Settings → Integrations.");
   const cfg = triggerConfig(workflowId);
+  const account = accountForTrigger(cfg.emailAccountId);
   const folder = String(cfg.emailFolder || "INBOX");
   const fromFilter = String(cfg.fromFilter ?? "").trim().toLowerCase();
   const subjectFilter = String(cfg.subjectFilter ?? "").trim().toLowerCase();
@@ -101,7 +84,7 @@ export async function checkEmail(workflowId: string): Promise<{ started: string[
 
   const { ImapFlow } = await import("imapflow");
   const { simpleParser } = await import("mailparser");
-  const client = new ImapFlow({ host: account.host, port: account.port, secure: account.secure, auth: { user: account.user, pass: account.password }, logger: false });
+  const client = new ImapFlow({ host: account.host, port: account.port, secure: account.secure, auth: { user: account.user, pass: account.password }, logger: false, connectionTimeout: 30_000 });
   await client.connect();
   const started: string[] = [];
   let skipped = 0;

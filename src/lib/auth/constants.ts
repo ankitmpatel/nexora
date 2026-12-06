@@ -12,15 +12,19 @@ export const hasBearer = (authorization: string | null) => Boolean(authorization
 
 /** Pages anyone can open. */
 export const PUBLIC_PAGES = ["/login", "/setup", "/forgot-password", "/reset-password"];
+/** …and pages under these: an emailed approval link carries its own one-time token. */
+const PUBLIC_PAGE_PREFIXES = ["/approve/"];
 
 /** API routes anyone can call. Everything else under /api needs a session. */
 export const PUBLIC_API = [
   /^\/api\/auth\/(login|logout|setup|forgot|reset)$/,
   // Webhook triggers authenticate with their own optional secret.
   /^\/api\/hooks\/[^/]+$/,
+  // Emailed approval links carry a one-time token.
+  /^\/api\/approve\/[^/]+$/,
 ];
 
-export const isPublicPage = (path: string) => PUBLIC_PAGES.includes(path);
+export const isPublicPage = (path: string) => PUBLIC_PAGES.includes(path) || PUBLIC_PAGE_PREFIXES.some((p) => path.startsWith(p) && path.length > p.length);
 export const isPublicApi = (path: string) => PUBLIC_API.some((re) => re.test(path));
 
 /** A post-login redirect target: only same-origin paths, never `//host` or `/\host`. */

@@ -13,19 +13,14 @@ export const SETTING_KEYS = [
   "embedding_base_url",
   "default_provider",
   "default_model",
-  // Integrations: web search for the web_search tool/node, IMAP for the "email received" trigger.
+  // Integrations: web search for the web_search tool/node. (Email accounts have their own table.)
   "search_provider",
   "search_api_key",
   "search_base_url",
-  "imap_host",
-  "imap_port",
-  "imap_secure",
-  "imap_user",
-  "imap_password",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key", "embedding_api_key", "search_api_key", "imap_password"];
+export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key", "embedding_api_key", "search_api_key"];
 
 const ENV_FALLBACK: Partial<Record<SettingKey, string>> = {
   anthropic_api_key: "ANTHROPIC_API_KEY",
@@ -41,8 +36,6 @@ const DEFAULTS: Partial<Record<SettingKey, string>> = {
   embedding_model: "lexical-v1",
   default_provider: DEFAULT_PROVIDER,
   default_model: DEFAULT_MODEL,
-  imap_port: "993",
-  imap_secure: "true",
 };
 
 export function getSetting(key: SettingKey): string | undefined {

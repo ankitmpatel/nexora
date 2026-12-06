@@ -9,12 +9,20 @@ vi.mock("@/engine/tools/http", async (orig) => ({
   httpRequest: async () => ({ status: 200, ok: true, headers: {}, body: feedBody }),
 }));
 
-// A fake mailbox for the email trigger: uid → { raw message, seen }.
+// A fake mailbox for the email trigger: uid → { raw message, seen }. Logins are recorded.
 const mailbox = new Map<number, { source: Buffer; seen: boolean }>();
+const logins: string[] = [];
 vi.mock("imapflow", () => ({
   ImapFlow: class {
     mailbox = { uidValidity: 7 };
-    async connect() {}
+    constructor(private opts: { host: string; auth: { user: string; pass: string } }) {}
+    async connect() {
+      if (this.opts.auth.pass === "wrong") throw Object.assign(new Error("Command failed"), { authenticationFailed: true });
+      logins.push(`${this.opts.auth.user}@${this.opts.host}`);
+    }
+    async status() {
+      return { messages: mailbox.size, unseen: [...mailbox.values()].filter((m) => !m.seen).length };
+    }
     async getMailboxLock() {
       return { release() {} };
     }
@@ -37,6 +45,7 @@ const { checkFeed, checkEmail, feedItems } = await import("@/lib/triggers");
 const { isPrivateAddress, assertPublicUrl } = await import("@/lib/netguard");
 const { webSearch, fetchPage } = await import("@/lib/web");
 const { setSettings } = await import("@/lib/settings");
+const { createEmailAccount, deleteEmailAccount, testEmailAccount } = await import("@/lib/emailAccounts");
 const { buildTools } = await import("@/engine/tools");
 const { validateGraph } = await import("@/engine/validate");
 const { db, schema } = await import("@/db/client");
@@ -164,16 +173,28 @@ describe("web search", () => {
     setSettings({ search_provider: "searxng", search_base_url: "http://searx.local/" });
     expect(await webSearch("fish")).toEqual([{ title: "S", url: "https://s", snippet: "sc" }]);
     expect(calls[2].url).toBe("http://searx.local/search?q=fish&format=json");
+
+    // Testing unsaved values: they win over Settings, and an empty key falls back to the saved one.
+    await webSearch("owls", 2, undefined, { provider: "tavily", apiKey: "" });
+    expect((calls[3].init?.headers as Record<string, string>).authorization).toBe("Bearer brave-key");
+    await webSearch("owls", 2, undefined, { provider: "brave", apiKey: "new-key" });
+    expect((calls[4].init?.headers as Record<string, string>)["x-subscription-token"]).toBe("new-key");
   });
 });
 
 describe("email trigger", () => {
   const raw = (from: string, subject: string) => Buffer.from(`From: ${from}\r\nTo: inbox@example.com\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replace(/\W/g, "")}@x>\r\nDate: Mon, 01 Dec 2026 10:00:00 +0000\r\n\r\nHello from ${from}\r\n`);
 
+  beforeEach(() => {
+    db.delete(schema.emailAccounts).run();
+    logins.length = 0;
+  });
+
   it("starts a run per new message that passes the filters, and marks it read", async () => {
     const wf = makeWorkflow(agentId, { nodes: [node("t", "trigger", { mode: "email", fromFilter: "boss@" })], edges: [] });
-    await expect(checkEmail(wf)).rejects.toThrow(/IMAP account/);
-    setSettings({ imap_host: "imap.example.com", imap_user: "inbox@example.com", imap_password: "pw" });
+    await expect(checkEmail(wf)).rejects.toThrow(/Add an email account/);
+    // With a single account, a trigger that names none reads that one.
+    createEmailAccount({ name: "Inbox", host: "imap.example.com", port: 993, secure: true, user: "inbox@example.com", password: "pw" });
     mailbox.clear();
     mailbox.set(1, { source: raw("Boss <boss@example.com>", "Quarterly numbers"), seen: false });
     mailbox.set(2, { source: raw("spam@junk.example", "You won"), seen: false });
@@ -188,6 +209,28 @@ describe("email trigger", () => {
     expect(mailbox.get(2)!.seen).toBe(false); // filtered out: left unread…
 
     expect(await checkEmail(wf)).toEqual({ started: [], skipped: 1 }); // …and not looked at again
-    setSettings({ imap_host: "", imap_user: "", imap_password: "" });
+    expect(logins[0]).toBe("inbox@example.com@imap.example.com");
+  });
+
+  it("reads the account the trigger names, and keeps used accounts from being deleted", async () => {
+    createEmailAccount({ name: "One", host: "imap.one.example", port: 993, secure: true, user: "one@example.com", password: "pw" });
+    const two = createEmailAccount({ name: "Two", host: "imap.two.example", port: 993, secure: true, user: "two@example.com", password: "pw" });
+    mailbox.clear();
+    const unnamed = makeWorkflow(agentId, { nodes: [node("t", "trigger", { mode: "email" })], edges: [] });
+    await expect(checkEmail(unnamed)).rejects.toThrow(/Pick which email account/);
+
+    const wf = makeWorkflow(agentId, { nodes: [node("t", "trigger", { mode: "email", emailAccountId: two.id })], edges: [] });
+    await checkEmail(wf);
+    expect(logins).toEqual(["two@example.com@imap.two.example"]);
+    expect(() => deleteEmailAccount(two.id)).toThrow(/Used by/);
+    expect(() => createEmailAccount({ name: "Two", host: "x.example", port: 993, secure: true, user: "u", password: "p" })).toThrow(/already an account named/);
+  });
+
+  it("tests a connection", async () => {
+    mailbox.clear();
+    mailbox.set(1, { source: Buffer.from(""), seen: false });
+    const a = { host: "imap.example.com", port: 993, secure: true, user: "u@example.com" };
+    expect(await testEmailAccount({ ...a, password: "pw" })).toEqual({ messages: 1, unseen: 1 });
+    await expect(testEmailAccount({ ...a, password: "wrong" })).rejects.toThrow(/refused the user name or password/);
   });
 });

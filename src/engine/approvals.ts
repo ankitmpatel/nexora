@@ -17,8 +17,10 @@ export interface ApprovalRow {
   workflowId: string;
   workflowName: string;
   nodeId: string;
+  kind: "approval" | "question";
   message: string;
   status: string;
+  answer: string | null;
   decidedBy: string | null;
   comment: string | null;
   createdAt: number;
@@ -37,8 +39,10 @@ export function listApprovals(filter: { status?: string; runId?: string } = {}):
       workflowId: a.workflowId,
       workflowName: schema.workflows.name,
       nodeId: a.nodeId,
+      kind: a.kind,
       message: a.message,
       status: a.status,
+      answer: a.answer,
       decidedBy: a.decidedBy,
       comment: a.comment,
       createdAt: a.createdAt,
@@ -59,27 +63,36 @@ export function pendingCount(): number {
 }
 
 /**
- * Approve or reject. When it was the last pending approval of its run, the run resumes;
- * `done` resolves when the run next finishes or pauses.
+ * Approve or reject an approval, or answer a question. When nothing else holds its run, the run
+ * resumes; `done` resolves when the run next finishes or pauses.
  */
 export async function decideApproval(
   id: string,
-  d: { approved: boolean; by: string; comment?: string },
+  d: { approved?: boolean; answer?: string; by: string; comment?: string },
 ): Promise<{ runId: string; resumed: boolean; done?: Promise<RunOutcome> }> {
   const row = db.select().from(schema.approvals).where(eq(schema.approvals.id, id)).get();
   if (!row) throw new ApprovalError("Approval not found", 404);
   const comment = d.comment?.trim().slice(0, 2000) || null;
+  let set: Partial<typeof schema.approvals.$inferInsert>;
+  if (row.kind === "question") {
+    const answer = d.answer?.trim().slice(0, 10_000) ?? "";
+    if (!answer) throw new ApprovalError("Type an answer.", 400);
+    set = { status: "answered", answer };
+  } else {
+    if (typeof d.approved !== "boolean") throw new ApprovalError("Approve or reject.", 400);
+    set = { status: d.approved ? "approved" : "rejected" };
+  }
   const changed = db
     .update(schema.approvals)
-    .set({ status: d.approved ? "approved" : "rejected", decidedBy: d.by, comment, decidedAt: Date.now() })
+    .set({ ...set, decidedBy: d.by, comment, decidedAt: Date.now() })
     .where(and(eq(schema.approvals.id, id), eq(schema.approvals.status, "pending")))
     .run();
-  if (changed.changes !== 1) throw new ApprovalError(`This approval was already ${row.status}.`, 409);
+  if (changed.changes !== 1) throw new ApprovalError(`This ${row.kind} was already ${row.status}.`, 409);
   const resumed = await resumeRun(row.runId);
   return { runId: row.runId, resumed: !!resumed, done: resumed?.done };
 }
 
-/** Reject approvals whose time ran out, and resume their runs. Called every minute by the scheduler. */
+/** Reject approvals (and close questions) whose time ran out, and resume their runs. Called every minute by the scheduler. */
 export async function expireApprovals(now = Date.now()): Promise<number> {
   const a = schema.approvals;
   const due = db.select({ id: a.id, runId: a.runId }).from(a).where(and(eq(a.status, "pending"), isNotNull(a.expiresAt), lte(a.expiresAt, now))).all();

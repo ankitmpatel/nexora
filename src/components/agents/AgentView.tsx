@@ -34,7 +34,7 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
         description={agent.description || undefined}
         actions={
           <div className="flex gap-2">
-            <TourButton agentId={agent.id} />
+            <ExamplesButton agentId={agent.id} />
             <NewWorkflowButton agentId={agent.id} />
           </div>
         }
@@ -102,14 +102,20 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
   );
 }
 
-/** Adds the "Support triage — guided tour" example: a workflow using nearly every node type, with notes. */
-function TourButton({ agentId }: { agentId: string }) {
+const EXAMPLES = {
+  "support-tour": { label: "Support triage: guided tour", hint: "A support desk that uses almost every node type, with notes on each node" },
+  "order-digest": { label: "Order digest: For each, Switch, Send email", hint: "Loops over orders, routes each by status, and emails a digest" },
+} as const;
+
+/** Adds a ready-made example workflow (with notes on each node) and opens it. */
+function ExamplesButton({ agentId }: { agentId: string }) {
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const add = async () => {
+  const add = async (example: keyof typeof EXAMPLES) => {
     setBusy(true);
     try {
-      const { workflowId } = await api<{ workflowId: string }>(`/api/agents/${agentId}/examples`, { method: "POST", json: { example: "support-tour" } });
+      const { workflowId } = await api<{ workflowId: string }>(`/api/agents/${agentId}/examples`, { method: "POST", json: { example } });
       router.push(`/workflows/${workflowId}`);
     } catch (e) {
       alert((e as Error).message);
@@ -117,9 +123,21 @@ function TourButton({ agentId }: { agentId: string }) {
     }
   };
   return (
-    <Button onClick={add} disabled={busy} title="Adds a support-desk workflow that uses almost every node type, with notes on each node">
-      <GraduationCap size={14} /> {busy ? "Adding…" : "Add guided tour"}
-    </Button>
+    <div className="relative">
+      <Button onClick={() => setOpen((o) => !o)} disabled={busy} aria-expanded={open}>
+        <GraduationCap size={14} /> {busy ? "Adding…" : "Add example"}
+      </Button>
+      {open && !busy && (
+        <div className="absolute right-0 z-20 mt-1 w-80 rounded-lg border border-border bg-surface p-1 shadow-lg">
+          {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((k) => (
+            <button key={k} onClick={() => add(k)} className="block w-full rounded-md px-3 py-2 text-left hover:bg-bg">
+              <div className="text-sm font-medium">{EXAMPLES[k].label}</div>
+              <div className="text-xs text-muted">{EXAMPLES[k].hint}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

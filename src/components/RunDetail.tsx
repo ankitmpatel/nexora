@@ -69,6 +69,17 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
             }}
           />
         ))}
+      {run.status === "waiting" && approvals.length === 0 && (
+        <div className="rounded-lg border border-border bg-surface p-3 text-sm text-muted">
+          {run.wakeAt ? (
+            <span suppressHydrationWarning>Paused by a Delay step. It continues at {new Date(run.wakeAt).toLocaleString()}.</span>
+          ) : children.some((c) => c.status === "waiting" || c.status === "running") ? (
+            "Waiting for its sub-workflow runs (below) to finish. It continues on its own."
+          ) : (
+            "Paused. It continues on its own when what it waits for is ready."
+          )}
+        </div>
+      )}
       <Summary run={run} parent={parent} subRuns={children} />
       <div className="flex items-center gap-4 border-b border-border text-sm">
         {(

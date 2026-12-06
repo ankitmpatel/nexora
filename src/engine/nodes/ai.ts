@@ -1,14 +1,18 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { createAgent } from "langchain";
+import { Command } from "@langchain/langgraph";
+import { and, desc, eq } from "drizzle-orm";
+import { db, schema } from "@/db/client";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { getChatModel, type ModelSpec } from "@/lib/llm/providers";
 import { getCheckpointer, memoryThreadId } from "@/lib/llm/checkpointer";
-import type { ProviderId } from "../types";
+import type { ApprovalDecision, ProviderId } from "../types";
 import type { NodeExecContext, NodeExecutor } from "../context";
 import { stringify } from "../template";
 import { mcpToolsFor } from "@/lib/mcp";
 import { buildTools } from "../tools";
+import { pauseHere } from "../waits";
 
 export function messageText(m: BaseMessage | undefined): string {
   if (!m) return "";
@@ -123,6 +127,44 @@ export const llmNode: NodeExecutor = async (ctx, c) => {
   return { output, usage };
 };
 
+/** The latest reply to this step's ask_human question, as the tool gets it back. */
+function latestReply(stepId: string): ApprovalDecision {
+  const row = db
+    .select()
+    .from(schema.approvals)
+    .where(and(eq(schema.approvals.stepId, stepId), eq(schema.approvals.kind, "question")))
+    .orderBy(desc(schema.approvals.createdAt))
+    .get();
+  if (!row || row.status === "pending") throw new Error("The agent resumed, but its question has no answer.");
+  return { approved: row.status === "answered", by: row.decidedBy ?? "", ...(row.answer ? { answer: row.answer } : {}), ...(row.status === "expired" ? { expired: true } : {}) };
+}
+
+type Agent = ReturnType<typeof createAgent>;
+
+/** The interrupt (an ask_human call) an agent's thread is stopped at, if any. */
+async function pendingAsk(agent: Agent, config: RunnableConfig): Promise<{ id?: string } | undefined> {
+  const st = await agent.graph.getState(config);
+  return st.tasks.flatMap((t) => t.interrupts ?? [])[0];
+}
+
+/**
+ * A memory thread can still be stopped at a question from a run that was cancelled. Answer its open
+ * tool calls so the conversation is valid again (providers reject a tool call without a result).
+ */
+async function closeOpenQuestions(agent: Agent, config: RunnableConfig) {
+  if (!(await pendingAsk(agent, config))) return;
+  const st = await agent.graph.getState(config);
+  const msgs = ((st.values as { messages?: BaseMessage[] }).messages ?? []) as BaseMessage[];
+  const done = new Set(msgs.filter((m) => ToolMessage.isInstance(m)).map((m) => (m as ToolMessage).tool_call_id));
+  const last = [...msgs].reverse().find((m) => AIMessage.isInstance(m)) as AIMessage | undefined;
+  const open = (last?.tool_calls ?? []).filter((tc) => tc.id && !done.has(tc.id));
+  await agent.graph.updateState(
+    config,
+    { messages: open.map((tc) => new ToolMessage({ tool_call_id: tc.id!, name: tc.name, content: "No answer: the run that asked this was stopped." })) },
+    "tools",
+  );
+}
+
 export const agentNode: NodeExecutor = async (ctx, c) => {
   const model = getChatModel(modelSpec(ctx, c));
   const tools = buildTools({
@@ -146,23 +188,43 @@ export const agentNode: NodeExecutor = async (ctx, c) => {
   if (!prompt.trim()) throw new Error("Task is empty");
   const maxIterations = Math.max(1, Number(c.maxIterations) || 10);
 
+  // An agent that can ask a person keeps its state in a checkpoint thread, so it can stop and pick up later.
+  const asks = tools.some((t) => t.name === "ask_human");
+  const ownThread = asks && !c.useMemory ? `run:${ctx.run.runId}:agent:${ctx.stepId}` : undefined;
+  const thread = c.useMemory ? threadConfig(ctx, c) : ownThread ? { thread_id: ownThread } : undefined;
   const agent = createAgent({
     model,
     tools,
     systemPrompt: systemPromptFor(ctx, c) || undefined,
-    checkpointer: c.useMemory ? getCheckpointer() : undefined,
+    checkpointer: thread ? getCheckpointer() : undefined,
   });
+  const config = { ...ctx.lc, configurable: thread ?? {}, recursionLimit: maxIterations * 2 + 1 };
 
-  const res = await runAsRoot(ctx.lc, () =>
-    agent.invoke(
-      { messages: [new HumanMessage(prompt)] },
-      {
-        ...ctx.lc,
-        configurable: c.useMemory ? threadConfig(ctx, c) : {},
-        recursionLimit: maxIterations * 2 + 1,
-      },
-    ),
-  );
+  let input: Parameters<Agent["invoke"]>[0];
+  if (ctx.resumed) {
+    // The agent asked a person and the answer is in: continue where it stopped.
+    const asked = await pendingAsk(agent, config);
+    const reply = latestReply(ctx.stepId);
+    input = new Command({ resume: asked?.id ? { [asked.id]: reply } : reply });
+  } else {
+    if (c.useMemory) await closeOpenQuestions(agent, config);
+    input = { messages: [new HumanMessage(prompt)] };
+  }
+  const res = await runAsRoot(ctx.lc, () => agent.invoke(input, config));
+
+  const asked = (res as { __interrupt__?: { value?: unknown }[] }).__interrupt__?.[0];
+  if (asked) {
+    // An ask_human call: pause the run until someone answers (on the Approvals page, or by email link).
+    pauseHere({
+      kind: "question",
+      stepId: ctx.stepId,
+      nodeId: ctx.node.id,
+      message: String((asked.value as { question?: unknown } | undefined)?.question ?? ""),
+      notifyEmail: stringify(c.askEmail).trim(),
+      timeoutHours: Math.max(0, Number(c.askTimeoutHours) || 0),
+    });
+  }
+  if (ownThread) void getCheckpointer().deleteThread(ownThread).catch(() => {});
 
   const produced = newMessages(res.messages);
   const steps: { tool: string; input: unknown; output: string }[] = [];

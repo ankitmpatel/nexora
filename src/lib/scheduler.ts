@@ -66,23 +66,29 @@ export function refreshSchedules() {
   return [...tasks.keys()];
 }
 
-/** Every minute: reject approvals whose time ran out, so their runs continue. */
-function startApprovalSweep() {
+/**
+ * Every minute: reject approvals (and close questions) whose time ran out, and wake runs whose long
+ * Delay came due, so they continue. Paused runs survive restarts: this picks them up again.
+ */
+function startPauseSweep() {
   const g2 = globalThis as unknown as { __approvalSweep?: ScheduledTask };
   if (g2.__approvalSweep) return;
   g2.__approvalSweep = cron.schedule(
     "* * * * *",
     async () => {
       const { expireApprovals } = await import("@/engine/approvals");
+      const { wakeDueRuns } = await import("@/engine/run");
       const n = await expireApprovals().catch((e) => (console.error("[scheduler] approval sweep failed:", e), 0));
       if (n) console.log(`[scheduler] ${n} approval(s) expired`);
+      const woken = await wakeDueRuns().catch((e) => (console.error("[scheduler] timer sweep failed:", e), 0));
+      if (woken) console.log(`[scheduler] ${woken} delayed run(s) resumed`);
     },
-    { name: "approval-sweep", noOverlap: true },
+    { name: "pause-sweep", noOverlap: true },
   );
 }
 
 export function startScheduler() {
-  startApprovalSweep();
+  startPauseSweep();
   const ids = refreshSchedules();
   console.log(`[scheduler] ${ids.length} cron workflow(s) scheduled`);
 }

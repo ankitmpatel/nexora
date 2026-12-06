@@ -19,7 +19,8 @@ export type FieldKind =
   | "knowledgeBase"
   | "workflow"
   | "workflows"
-  | "mcpServers";
+  | "mcpServers"
+  | "emailAccount";
 
 export interface FieldDef {
   key: string;
@@ -83,6 +84,7 @@ export const TOOL_OPTIONS = [
   { value: "data_store", label: "Data store (get / set / list)" },
   { value: "fetch_url", label: "Read a web page" },
   { value: "web_search", label: "Web search" },
+  { value: "ask_human", label: "Ask a person (pauses the run)" },
 ];
 
 const truncate = (s: unknown, n = 48) => {
@@ -119,7 +121,8 @@ export const NODE_METAS: NodeMeta[] = [
       { key: "pollEvery", label: "Check (cron)", kind: "text", default: "*/15 * * * *", showIf: { key: "mode", values: ["poll"] }, raw: true },
       { key: "itemsPath", label: "Items path (JSON feeds)", kind: "text", default: "", placeholder: "data.items", showIf: { key: "mode", values: ["poll"] }, raw: true, help: "Where the list is in a JSON response. Empty = RSS/Atom, or a top-level array." },
       { key: "idPath", label: "Item id path (JSON feeds)", kind: "text", default: "", placeholder: "id", showIf: { key: "mode", values: ["poll"] }, raw: true, help: "Empty = id, guid, link or url." },
-      { key: "emailEvery", label: "Check (cron)", kind: "text", default: "*/2 * * * *", showIf: { key: "mode", values: ["email"] }, raw: true, help: "Uses the IMAP account in Settings → Integrations." },
+      { key: "emailAccountId", label: "Email account", kind: "emailAccount", showIf: { key: "mode", values: ["email"] }, help: "Accounts are set up in Settings → Integrations. Empty = the only account, when there is just one." },
+      { key: "emailEvery", label: "Check (cron)", kind: "text", default: "*/2 * * * *", showIf: { key: "mode", values: ["email"] }, raw: true },
       { key: "emailFolder", label: "Folder", kind: "text", default: "INBOX", showIf: { key: "mode", values: ["email"] }, raw: true },
       { key: "fromFilter", label: "Only from (contains)", kind: "text", default: "", showIf: { key: "mode", values: ["email"] }, raw: true },
       { key: "subjectFilter", label: "Only subjects containing", kind: "text", default: "", showIf: { key: "mode", values: ["email"] }, raw: true, help: "Each new unread message starts one run with { from, to, subject, text, html, date, messageId }, then is marked read." },
@@ -170,6 +173,8 @@ export const NODE_METAS: NodeMeta[] = [
       { key: "workflowIds", label: "Callable workflows", kind: "workflows", default: [], showIf: { key: "tools", values: ["call_workflow"] }, help: "Each becomes a tool; its description is shown to the model." },
       { key: "httpAllowlist", label: "HTTP allowed hosts", kind: "text", default: "", showIf: { key: "tools", values: ["http_request", "fetch_url"] }, help: "Comma-separated hostnames. Empty = any public host (Read a web page also refuses private addresses unless listed).", raw: true },
       { key: "emailAllowlist", label: "Email allowed recipients", kind: "text", default: "", showIf: { key: "tools", values: ["send_email"] }, help: "Comma-separated addresses or @domain.com. Empty = only the app's own users.", raw: true },
+      { key: "askEmail", label: "Email questions to", kind: "text", default: "", showIf: { key: "tools", values: ["ask_human"] }, help: "Optional, comma-separated. Each gets a one-time link to answer without signing in. Questions also show on the Approvals page." },
+      { key: "askTimeoutHours", label: "Question timeout (hours)", kind: "number", default: 0, showIf: { key: "tools", values: ["ask_human"] }, help: "0 = wait until someone answers. After the timeout the agent is told no one answered." },
       { key: "mcpServerIds", label: "MCP servers", kind: "mcpServers", default: [], help: "Every tool on the selected servers is available to the agent, named <server>_<tool>." },
       { key: "mcpTools", label: "Only these MCP tools", kind: "text", default: "", raw: true, help: "Optional, comma-separated, e.g. github_create_issue. Empty = all tools from the selected servers." },
       { key: "maxIterations", label: "Max iterations", kind: "number", default: 10 },
@@ -522,14 +527,14 @@ export const NODE_METAS: NodeMeta[] = [
     outputHint: "{ approved, comment, by } — continues on approved or rejected",
     label: "Approval",
     category: "Flow",
-    description: "Pause the run until someone approves or rejects it on the run page.",
+    description: "Pause the run until someone approves or rejects it (on the run page, the Approvals page, or by email link). Works in sub-workflows too.",
     icon: "ShieldCheck",
     color: "#f59e0b",
     inputs: ["in"],
     outputs: ["approved", "rejected"],
     fields: [
       { key: "message", label: "What to approve", kind: "textarea", default: "Send this reply?\n\n{{prev.text}}", required: true, rows: 5, help: "Shown to the approver." },
-      { key: "notifyEmail", label: "Email these people", kind: "text", default: "", placeholder: "lead@example.com", help: "Optional. They get a link to the run page (sign-in needed)." },
+      { key: "notifyEmail", label: "Email these people", kind: "text", default: "", placeholder: "lead@example.com", help: "Optional. Each gets a one-time link to decide without signing in." },
       { key: "timeoutHours", label: "Reject after (hours)", kind: "number", default: 0, help: "0 = wait until someone decides." },
     ],
     summary: (c) => truncate(String(c.message ?? "").split("\n")[0], 40),
@@ -539,7 +544,7 @@ export const NODE_METAS: NodeMeta[] = [
     outputHint: "{ waitedMs }",
     label: "Delay",
     category: "Flow",
-    description: "Wait a number of seconds, or until a time (up to 10 minutes).",
+    description: "Wait a number of seconds, or until a time (up to 30 days; over 10 minutes the run pauses and survives restarts).",
     icon: "Timer",
     color: "#f59e0b",
     inputs: ["in"],
@@ -555,7 +560,7 @@ export const NODE_METAS: NodeMeta[] = [
           { value: "until", label: "Until a date/time" },
         ],
       },
-      { key: "seconds", label: "Seconds", kind: "number", default: 5, showIf: { key: "mode", values: ["seconds"] } },
+      { key: "seconds", label: "Seconds", kind: "number", default: 5, showIf: { key: "mode", values: ["seconds"] }, help: "Up to 10 minutes waits in place. Longer (e.g. 86400 = a day) pauses the run until then." },
       { key: "until", label: "Until", kind: "text", default: "", placeholder: "2026-12-31T09:00:00Z", showIf: { key: "mode", values: ["until"] }, help: "ISO date/time. Past times don't wait." },
     ],
     summary: (c) => (c.mode === "until" ? `until ${truncate(c.until, 30)}` : `${c.seconds ?? 5}s`),

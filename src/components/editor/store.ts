@@ -27,6 +27,9 @@ export interface RunView {
   status: "idle" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
   /** Approval steps a paused run is waiting on. */
   approvals?: PendingApproval[];
+  /** While waiting: sub-runs it waits for, and when a long Delay ends. */
+  subruns?: string[];
+  wakeAt?: number | null;
   nodeStatus: Record<string, NodeRunStatus>;
   outputs: Record<string, unknown>;
   errors: Record<string, string>;
@@ -83,6 +86,7 @@ export interface Lookups {
   knowledgeBases: { id: string; name: string }[];
   workflows: { id: string; name: string; agentId: string }[];
   mcpServers: { id: string; name: string; enabled: boolean; tools: string[]; lastError: string | null }[];
+  emailAccounts: { id: string; name: string; user: string }[];
 }
 
 interface EditorState {
@@ -119,7 +123,7 @@ export const useEditor = create<EditorState>((set) => ({
   saving: false,
   issues: [],
   run: emptyRun(),
-  lookups: { knowledgeBases: [], workflows: [], mcpServers: [] },
+  lookups: { knowledgeBases: [], workflows: [], mcpServers: [], emailAccounts: [] },
 
   init: (meta, graph, issues) =>
     set({
@@ -200,16 +204,20 @@ export const useEditor = create<EditorState>((set) => ({
           break;
         case "node_waiting":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "waiting" };
-          r.log.push({ at: e.at, kind: "warn", nodeId: e.nodeId, text: "waiting for approval" });
+          r.log.push({ at: e.at, kind: "warn", nodeId: e.nodeId, text: e.message ? `waiting: ${e.message.split("\n")[0].slice(0, 120)}` : "waiting" });
           break;
         case "run_waiting":
           r.status = "waiting";
           r.approvals = e.approvals;
+          r.subruns = e.subruns;
+          r.wakeAt = e.wakeAt;
           if (e.usage) r.total = e.usage;
-          r.log.push({ at: e.at, kind: "warn", text: `Paused: waiting for ${e.approvals.length === 1 ? "an approval" : `${e.approvals.length} approvals`}` });
+          r.log.push({ at: e.at, kind: "warn", text: `Paused: waiting for ${waitSummary(e)}` });
           break;
         case "run_finished":
           r.approvals = undefined;
+          r.subruns = undefined;
+          r.wakeAt = undefined;
           r.status = e.status;
           r.output = e.output;
           r.error = e.error;
@@ -235,4 +243,18 @@ export function toGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
     })),
     edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null })),
   };
+}
+
+/** "an approval and 2 sub-runs", for the run log. */
+function waitSummary(e: { approvals: PendingApproval[]; subruns?: string[]; wakeAt?: number | null }): string {
+  const n = (k: number, one: string, many: string) => (k === 1 ? one : `${k} ${many}`);
+  const approvals = e.approvals.filter((a) => a.kind !== "question").length;
+  const questions = e.approvals.length - approvals;
+  const parts = [
+    approvals && n(approvals, "an approval", "approvals"),
+    questions && n(questions, "an answer", "answers"),
+    e.subruns?.length && n(e.subruns.length, "a sub-workflow run", "sub-workflow runs"),
+    e.wakeAt && `a delay until ${new Date(e.wakeAt).toLocaleString()}`,
+  ].filter(Boolean) as string[];
+  return parts.length ? parts.join(", ") : "something to finish";
 }

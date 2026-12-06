@@ -329,6 +329,25 @@ function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; v
           {help}
         </div>
       );
+    case "emailAccount": {
+      const missing = !!value && !lookups.emailAccounts.some((a) => a.id === value);
+      return (
+        <div>
+          {label}
+          <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)}>
+            <option value="">{lookups.emailAccounts.length === 1 ? `The only account (${lookups.emailAccounts[0].name})` : "Select…"}</option>
+            {lookups.emailAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} · {a.user}
+              </option>
+            ))}
+            {missing && <option value={String(value)}>(deleted account)</option>}
+          </Select>
+          {!lookups.emailAccounts.length && <p className="mt-1 text-[11px] text-muted">No email accounts yet. An admin adds them in Settings → Integrations.</p>}
+          {help}
+        </div>
+      );
+    }
     case "workflow": {
       const options = lookups.workflows.filter((w) => w.id !== selfId);
       return (

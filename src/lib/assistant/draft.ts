@@ -12,6 +12,7 @@ export interface AssistantLookups {
   knowledgeBases: { id: string; name: string }[];
   workflows: { id: string; name: string }[];
   mcpServers: { id: string; name: string; tools: string[] }[];
+  emailAccounts?: { id: string; name: string }[];
 }
 
 const COL = 270; // horizontal distance between layers (nodes are ~230 wide)
@@ -78,7 +79,7 @@ export class Draft {
   }
 
   /** Resolve a lookup reference given as an id or a (case-insensitive) name. */
-  private resolveRef(kind: "knowledge base" | "workflow" | "MCP server", list: { id: string; name: string }[], v: unknown): string {
+  private resolveRef(kind: "knowledge base" | "workflow" | "MCP server" | "email account", list: { id: string; name: string }[], v: unknown): string {
     const s = String(v ?? "").trim();
     const hit = list.find((x) => x.id === s) ?? list.find((x) => x.name.toLowerCase() === s.toLowerCase());
     if (!hit) {
@@ -148,6 +149,8 @@ export class Draft {
         return (Array.isArray(v) ? v : [v]).filter(Boolean).map((x) => this.resolveRef("workflow", this.lookups.workflows, x));
       case "mcpServers":
         return (Array.isArray(v) ? v : [v]).filter(Boolean).map((x) => this.resolveRef("MCP server", this.lookups.mcpServers, x));
+      case "emailAccount":
+        return v ? this.resolveRef("email account", this.lookups.emailAccounts ?? [], v) : "";
     }
   }
 

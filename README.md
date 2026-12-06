@@ -77,7 +77,7 @@ On first visit you're sent to **/setup** to create the admin account; after that
 
 On first boot the app seeds a **Starter Agent** with four example workflows: Support triage (LLM condition), Research assistant (tool agent), Chat with memory, and Draft → critique loop (cycles). Add an API key in Settings, open a workflow, and click **Run**.
 
-To learn how the pieces fit together, open an agent and click **Add guided tour**. It adds *Support triage — guided tour*, a support desk that uses 12 node types (Set variable, Code, LLM with JSON output, HTTP, Retrieve, Merge all/any, Condition in all three modes, Agent with tools and a sub-workflow, Clear memory, Template, Output), the *Acme Support Handbook* knowledge base (built-in embeddings), and a *Notify on-call* workflow the agent calls as a tool. Every node has **Notes** explaining its role and the `{{paths}}` it reads, and the trigger lists sample inputs for each route.
+To learn how the pieces fit together, open an agent and click **Add example**. **Support triage: guided tour** adds *Support triage — guided tour*, a support desk that uses 12 node types (Set variable, Code, LLM with JSON output, HTTP, Retrieve, Merge all/any, Condition in all three modes, Agent with tools and a sub-workflow, Clear memory, Template, Output), the *Acme Support Handbook* knowledge base (built-in embeddings), and a *Notify on-call* workflow the agent calls as a tool. Every node has **Notes** explaining its role and the `{{paths}}` it reads, and the trigger lists sample inputs for each route. **Order digest** adds an automation example: *For each* runs a *Handle one order* workflow per order, a *Switch* routes each order by status, and *Send email* mails the digest (set to continue on error, so it runs without SMTP).
 
 Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph conversation memory). Set `DATA_DIR` to put it somewhere else.
 
@@ -124,11 +124,11 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 | Core | Trigger (manual / webhook / cron / new feed items / email received), Template, Code (sandboxed JS via QuickJS), Output |
 | AI | LLM (prompt, optional JSON parsing, optional memory), Agent (`createAgent` tool loop), Extract (structured output from a JSON Schema) |
 | Logic | Condition (compare / JS expression / LLM yes-no), Set variable, Merge (wait for all / any) |
-| Flow | Switch (one branch per case, matched by value, regex or an LLM), For each (run a workflow per list item, a few at a time), Run workflow, Approval (pause until someone approves), Delay (up to 10 minutes) |
+| Flow | Switch (one branch per case, matched by value, regex or an LLM), For each (run a workflow per list item, a few at a time), Run workflow, Approval (pause until someone approves), Delay (up to 30 days; over 10 minutes the run pauses) |
 | Integrations | HTTP Request, Web search, Read web page, Send email, Chat message (Slack, Discord, Teams, any webhook) |
 | Memory & RAG | Retrieve (knowledge base search), Data store (values that last between runs), Clear memory |
 
-**Agent tools:** calculator, HTTP request (with an optional host allowlist), sandboxed JavaScript, knowledge base search, current time, web search, read a web page, send email (to allowed recipients only), data store get / set / list, and **calling other workflows** (each selected workflow becomes a tool).
+**Agent tools:** calculator, HTTP request (with an optional host allowlist), sandboxed JavaScript, knowledge base search, current time, web search, read a web page, send email (to allowed recipients only), data store get / set / list, **ask a person** (`ask_human`: the run pauses until someone answers, see [Pausing](#pausing-approvals-questions-and-long-waits)), and **calling other workflows** (each selected workflow becomes a tool).
 
 **Every node** (except the trigger) has **On error**: fail the run, continue with `{ error }` as the output, or go to an extra `error` output. Most nodes also have **Retries** (0–5, with a delay that doubles each time). Workflows saved with the older *Continue on error* switch keep working.
 
@@ -140,17 +140,19 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 - **Webhook**: `POST /api/hooks/:workflowId?wait=true&session=abc`. If the trigger has a secret, send it in the `x-webhook-secret` header.
 - **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is saved.
 - **New feed items**: an RSS, Atom or JSON URL, checked on a cron schedule. Each new item starts one run with `{ item }`, oldest first, at most 25 per check. The first check of a URL only records what's already there, so turning the trigger on doesn't start a flood of runs. Items are remembered for 90 days.
-- **Email received**: reads the IMAP account in **Settings → Integrations** on a cron schedule. Each new unread message that passes the optional from / subject filters starts one run with `{ from, to, subject, text, html, date, messageId }` and is then marked read.
+- **Email received**: reads one of the email accounts in **Settings → Integrations** (picked in the trigger; with a single account it's used by default) on a cron schedule. Each new unread message that passes the optional from / subject filters starts one run with `{ from, to, subject, text, html, date, messageId }` and is then marked read.
 
-## Approvals
+## Pausing: approvals, questions and long waits
 
-An **Approval** node pauses the run (a LangGraph `interrupt`) and shows its message on the run page, in the editor's run console and on the **Approvals** page, which has a count in the side bar. Approve or reject it, with an optional comment, and the run continues down the `approved` or `rejected` output with `{ approved, comment, by }`. Steps before the pause don't run again.
+A run can stop and pick up later (a LangGraph `interrupt`). It has the status `waiting` meanwhile. Its state is in `data/checkpoints.db`, so it survives restarts, and it resumes from the graph it started with even if the workflow is edited meanwhile. Steps before the pause don't run again, and the paused step keeps its row, tokens and cost.
 
-- Paused runs have the status `waiting`. Their state is in `data/checkpoints.db`, so they survive restarts, and they resume from the graph they started with even if the workflow is edited meanwhile.
-- Parallel branches can pause at several approvals at once; the run continues when all of them are decided.
-- **Email these people** sends a link to the run page (they still sign in). **Reject after (hours)** rejects automatically; a sweep checks every minute.
-- Cancelling a waiting run withdraws its approvals. Approval steps only work in top-level runs: a workflow called by Run workflow, For each or an agent fails if it reaches one.
-- API: `GET /api/approvals?status=pending`, `POST /api/approvals/:id` with `{ "decision": "approve" | "reject", "comment": "…" }`.
+- **Approval** node: shows its message on the run page, in the editor's run console and on the **Approvals** page (with a count in the side bar). Approve or reject it, with an optional comment, and the run continues down `approved` or `rejected` with `{ approved, comment, by }`. **Reject after (hours)** rejects automatically.
+- **Ask a person** agent tool (`ask_human`): the agent asks a question, the run pauses, and the question shows on the Approvals page with an answer box. The agent continues with the answer, and can ask again. With **Question timeout** set, the agent is told no one answered.
+- **Delay** over 10 minutes (up to 30 days): the run pauses and the scheduler wakes it when the time comes.
+- **Sub-workflows** pause too: when a workflow called by **Run workflow** or **For each** pauses, the caller waits for it and continues with its output when it finishes. For each keeps the items that already finished. Cancelling a run cancels the sub-runs it waits for. Workflows an agent calls as a tool can't pause (an agent can't wait), so those steps fail with a message saying so.
+- Parallel branches can pause at once; the run continues when everything it waits for is ready. A sweep runs every minute for timeouts and due delays.
+- **Email these people** (Approval) and **Email questions to** (agent) send each recipient a **one-time link** to `/approve/<token>`, where they decide or answer without signing in. Opening the link never decides anything: the page has the buttons. Only a hash of the token is stored, and a link stops working once used, when the approval is decided, or when it times out (7 days without a timeout).
+- API: `GET /api/approvals?status=pending`, `POST /api/approvals/:id` with `{ "decision": "approve" | "reject", "comment": "…" }`, or `{ "answer": "…" }` for a question.
 
 ## Data store
 
@@ -160,10 +162,10 @@ An **Approval** node pauses the run (a LangGraph `interrupt`) and shows its mess
 
 **Settings → Integrations** holds:
 
-- **Web search** for the Web search node and tool: Tavily or Brave Search (API key, or the `SEARCH_API_KEY` env var), or a self-hosted SearXNG instance (its URL, with the JSON format enabled).
-- **Email account (IMAP)** for the *Email received* trigger. The password is stored in `data/app.db` and never sent back to the browser.
+- **Web search** for the Web search node and tool: Tavily or Brave Search (API key, or the `SEARCH_API_KEY` env var), or a self-hosted SearXNG instance (its URL, with the JSON format enabled). **Test search** runs one query with the values in the form, saved or not.
+- **Email accounts (IMAP)** for *Email received* triggers, managed by admins. Add as many as you need; each trigger picks one. **Test connection** logs in and opens the inbox. Passwords are stored in `data/app.db` and never sent back to the browser.
 
-**Send email** (node and tool) uses the SMTP settings in Settings → Security, and fails the step when SMTP isn't set up. **Read web page** turns HTML into text (scripts, navigation and footers removed, links kept as `text (url)`). It refuses private and local addresses, including after redirects, unless the host is in the allowed hosts list.
+**Send email** (node and tool) uses the SMTP settings in Settings → Security, and fails the step when SMTP isn't set up. **Read web page** turns HTML into text (scripts, navigation and footers removed, links kept as `text (url)`). It refuses private and local addresses, including after redirects, unless the host is in the allowed hosts list. **Chat message** only posts to the service's own webhook hosts over https (Slack, Discord, Teams), refuses private and local addresses for *Other*, and doesn't follow redirects.
 
 ## Observability: tokens, cost, traces and audit
 
@@ -218,10 +220,12 @@ src/engine/
   compile.ts      canvas graph → LangGraph StateGraph (edges, conditional edges, joins)
   run.ts          run lifecycle, streamEvents → event bus → SSE (/api/runs/:id/stream)
   validate.ts     graph checks (trigger, required fields, joins, loops without exits)
-  approvals.ts    deciding, listing and expiring Approval steps (resume lives in run.ts)
+  approvals.ts    deciding, listing and expiring approvals and questions (resume lives in run.ts)
+  waits.ts        what a paused run waits for (approval, question, sub-run, timer)
   tools/          LangChain tools for the Agent node
 src/lib/          db access, settings, providers, checkpointer, RAG, scheduler, sandbox,
-                  kv.ts (data store), web.ts (fetch + search), feed.ts, triggers.ts (feed / email), email.ts
+                  kv.ts (data store), web.ts (fetch + search), feed.ts, triggers.ts (feed / email), email.ts,
+                  emailAccounts.ts (IMAP accounts), approvalLinks.ts (one-time email links)
 src/components/editor/   React Flow editor (zustand store, palette, config panel, run console)
 ```
 

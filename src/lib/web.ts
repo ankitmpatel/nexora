@@ -77,14 +77,22 @@ export function searchProvider(): SearchProvider | undefined {
   return p === "tavily" || p === "brave" || p === "searxng" ? p : undefined;
 }
 
+/** Search setup that overrides Settings, to test values before they're saved. Unset fields fall back to Settings. */
+export interface SearchConfig {
+  provider?: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
+
 /** Search the web with the provider set in Settings → Integrations. */
-export async function webSearch(query: string, count = 5, signal?: AbortSignal): Promise<SearchResult[]> {
-  const provider = searchProvider();
+export async function webSearch(query: string, count = 5, signal?: AbortSignal, config: SearchConfig = {}): Promise<SearchResult[]> {
+  const p = config.provider ?? searchProvider();
+  const provider = p === "tavily" || p === "brave" || p === "searxng" ? p : undefined;
   if (!provider) throw new Error("Web search is not set up. Choose a provider in Settings → Integrations.");
   const q = query.trim();
   if (!q) throw new Error("The search query is empty.");
   const n = Math.min(10, Math.max(1, Math.floor(count) || 5));
-  const key = getSetting("search_api_key") ?? "";
+  const key = config.apiKey || getSetting("search_api_key") || "";
   const s = AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]);
   const fail = async (res: Response) => {
     throw new Error(`${provider} search failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -113,7 +121,7 @@ export async function webSearch(query: string, count = 5, signal?: AbortSignal):
     return (data.web?.results ?? []).slice(0, n).map((r) => ({ title: r.title ?? "", url: r.url ?? "", snippet: htmlToText(r.description ?? "") }));
   }
   // SearXNG: a self-hosted metasearch instance with the JSON format enabled.
-  const base = (getSetting("search_base_url") ?? "").replace(/\/+$/, "");
+  const base = (config.baseUrl || getSetting("search_base_url") || "").replace(/\/+$/, "");
   if (!base) throw new Error("Add your SearXNG URL in Settings → Integrations.");
   const res = await fetch(`${base}/search?q=${encodeURIComponent(q)}&format=json`, { signal: s, headers: { accept: "application/json" } });
   if (!res.ok) await fail(res);

@@ -9,7 +9,9 @@ import { parseRecipients, recipientAllowed, sendWorkflowEmail } from "@/lib/emai
 import { httpRequest } from "./http";
 import { fetchPage, webSearch } from "@/lib/web";
 import { hostAllowed } from "@/lib/netguard";
+import { interrupt } from "@langchain/langgraph";
 import type { RunContext } from "../context";
+import type { ApprovalDecision } from "../types";
 
 export interface ToolBuildOptions {
   tools: string[];
@@ -235,6 +237,26 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
           name: "store_list",
           description: "List saved keys and values (up to 50), optionally only keys starting with a prefix.",
           schema: z.object({ prefix: z.string().optional() }),
+        },
+      ),
+    );
+  }
+
+  // Only offered when the run can pause: an agent started through another agent's tool can't wait.
+  if (enabled.has("ask_human") && opts.run.canPause) {
+    out.push(
+      tool(
+        async ({ question }) => {
+          // Pauses the agent (and with it the run) until someone answers on the Approvals page or by email.
+          const reply = interrupt<{ question: string }, ApprovalDecision>({ question });
+          if (reply.expired) return "No one answered in time. Carry on without the answer, and say what you assumed.";
+          return `${reply.by ? `${reply.by} answered` : "The answer"}: ${reply.answer ?? ""}`;
+        },
+        {
+          name: "ask_human",
+          description:
+            "Ask a person a question and wait for the answer. Use it only when you can't go on without information or a decision only a person can give. The run pauses until they answer, which can take hours. Ask one clear, self-contained question.",
+          schema: z.object({ question: z.string().describe("The question, with the context the person needs to answer it") }),
         },
       ),
     );
