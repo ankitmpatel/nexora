@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import type { Edge, Node } from "@xyflow/react";
 import type { GraphIssue } from "@/engine/validate";
-import type { RunEvent, StepUsage, WorkflowGraph } from "@/engine/types";
+import type { PendingApproval, RunEvent, StepUsage, WorkflowGraph } from "@/engine/types";
 import { formatTokens, formatUsd } from "@/components/ui";
 
 export interface FlowNodeData extends Record<string, unknown> {
@@ -12,7 +12,7 @@ export interface FlowNodeData extends Record<string, unknown> {
 }
 export type FlowNode = Node<FlowNodeData>;
 
-export type NodeRunStatus = "running" | "succeeded" | "failed";
+export type NodeRunStatus = "running" | "waiting" | "succeeded" | "failed";
 
 export interface LogEntry {
   at: number;
@@ -24,7 +24,9 @@ export interface LogEntry {
 
 export interface RunView {
   runId?: string;
-  status: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  status: "idle" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
+  /** Approval steps a paused run is waiting on. */
+  approvals?: PendingApproval[];
   nodeStatus: Record<string, NodeRunStatus>;
   outputs: Record<string, unknown>;
   errors: Record<string, string>;
@@ -148,8 +150,9 @@ export const useEditor = create<EditorState>((set) => ({
       const r: RunView = { ...s.run, log: [...s.run.log] };
       switch (e.type) {
         case "run_started":
+          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : "Run started" });
           r.status = "running";
-          r.log.push({ at: e.at, kind: "info", text: "Run started" });
+          r.approvals = undefined;
           break;
         case "node_started":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
@@ -195,7 +198,18 @@ export const useEditor = create<EditorState>((set) => ({
         case "tool_finished":
           r.log.push({ at: e.at, kind: "tool", nodeId: e.nodeId, text: `← ${e.tool}`, detail: e.output });
           break;
+        case "node_waiting":
+          r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "waiting" };
+          r.log.push({ at: e.at, kind: "warn", nodeId: e.nodeId, text: "waiting for approval" });
+          break;
+        case "run_waiting":
+          r.status = "waiting";
+          r.approvals = e.approvals;
+          if (e.usage) r.total = e.usage;
+          r.log.push({ at: e.at, kind: "warn", text: `Paused: waiting for ${e.approvals.length === 1 ? "an approval" : `${e.approvals.length} approvals`}` });
+          break;
         case "run_finished":
+          r.approvals = undefined;
           r.status = e.status;
           r.output = e.output;
           r.error = e.error;

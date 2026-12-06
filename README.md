@@ -121,13 +121,16 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 
 | Category | Nodes |
 |---|---|
-| Core | Trigger (manual / webhook / cron), Template, Code (sandboxed JS via QuickJS), Output |
-| AI | LLM (prompt, optional JSON parsing, optional memory), Agent (`createAgent` tool loop) |
+| Core | Trigger (manual / webhook / cron / new feed items / email received), Template, Code (sandboxed JS via QuickJS), Output |
+| AI | LLM (prompt, optional JSON parsing, optional memory), Agent (`createAgent` tool loop), Extract (structured output from a JSON Schema) |
 | Logic | Condition (compare / JS expression / LLM yes-no), Set variable, Merge (wait for all / any) |
-| Integrations | HTTP Request, plus the webhook and cron triggers |
-| Memory & RAG | Retrieve (knowledge base search), Clear memory |
+| Flow | Switch (one branch per case, matched by value, regex or an LLM), For each (run a workflow per list item, a few at a time), Run workflow, Approval (pause until someone approves), Delay (up to 10 minutes) |
+| Integrations | HTTP Request, Web search, Read web page, Send email, Chat message (Slack, Discord, Teams, any webhook) |
+| Memory & RAG | Retrieve (knowledge base search), Data store (values that last between runs), Clear memory |
 
-**Agent tools:** calculator, HTTP request (with an optional host allowlist), sandboxed JavaScript, knowledge base search, current time, and **calling other workflows** (each selected workflow becomes a tool).
+**Agent tools:** calculator, HTTP request (with an optional host allowlist), sandboxed JavaScript, knowledge base search, current time, web search, read a web page, send email (to allowed recipients only), data store get / set / list, and **calling other workflows** (each selected workflow becomes a tool).
+
+**Every node** (except the trigger) has **On error**: fail the run, continue with `{ error }` as the output, or go to an extra `error` output. Most nodes also have **Retries** (0–5, with a delay that doubles each time). Workflows saved with the older *Continue on error* switch keep working.
 
 **Templating** in any config field: `{{input.text}}`, `{{prev}}` / `{{prev.text}}` (the output of the node that fired this one), `{{nodes.<id>.field}}`, `{{vars.name}}`, `{{run.sessionId}}`.
 
@@ -136,6 +139,31 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 - **Manual**: the Run button, or `POST /api/workflows/:id/run` with `{ "input": {...}, "sessionId": "abc", "wait": true }` . Scripts authenticate with an [API key](#api-keys).
 - **Webhook**: `POST /api/hooks/:workflowId?wait=true&session=abc`. If the trigger has a secret, send it in the `x-webhook-secret` header.
 - **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is saved.
+- **New feed items**: an RSS, Atom or JSON URL, checked on a cron schedule. Each new item starts one run with `{ item }`, oldest first, at most 25 per check. The first check of a URL only records what's already there, so turning the trigger on doesn't start a flood of runs. Items are remembered for 90 days.
+- **Email received**: reads the IMAP account in **Settings → Integrations** on a cron schedule. Each new unread message that passes the optional from / subject filters starts one run with `{ from, to, subject, text, html, date, messageId }` and is then marked read.
+
+## Approvals
+
+An **Approval** node pauses the run (a LangGraph `interrupt`) and shows its message on the run page, in the editor's run console and on the **Approvals** page, which has a count in the side bar. Approve or reject it, with an optional comment, and the run continues down the `approved` or `rejected` output with `{ approved, comment, by }`. Steps before the pause don't run again.
+
+- Paused runs have the status `waiting`. Their state is in `data/checkpoints.db`, so they survive restarts, and they resume from the graph they started with even if the workflow is edited meanwhile.
+- Parallel branches can pause at several approvals at once; the run continues when all of them are decided.
+- **Email these people** sends a link to the run page (they still sign in). **Reject after (hours)** rejects automatically; a sweep checks every minute.
+- Cancelling a waiting run withdraws its approvals. Approval steps only work in top-level runs: a workflow called by Run workflow, For each or an agent fails if it reaches one.
+- API: `GET /api/approvals?status=pending`, `POST /api/approvals/:id` with `{ "decision": "approve" | "reject", "comment": "…" }`.
+
+## Data store
+
+**Data store** nodes keep small values between runs: counters, the last id you processed, or whether you've seen something before (**Seen before?** records the key and returns `{ seen }` in one step). Values are shared by every workflow of the agent, or kept to one workflow, and can expire. Agents get the same with the **Data store** tool (`store_get`, `store_set`, `store_list`). See and delete stored values on the agent's **Stored data** tab.
+
+## Integrations
+
+**Settings → Integrations** holds:
+
+- **Web search** for the Web search node and tool: Tavily or Brave Search (API key, or the `SEARCH_API_KEY` env var), or a self-hosted SearXNG instance (its URL, with the JSON format enabled).
+- **Email account (IMAP)** for the *Email received* trigger. The password is stored in `data/app.db` and never sent back to the browser.
+
+**Send email** (node and tool) uses the SMTP settings in Settings → Security, and fails the step when SMTP isn't set up. **Read web page** turns HTML into text (scripts, navigation and footers removed, links kept as `text (url)`). It refuses private and local addresses, including after redirects, unless the host is in the allowed hosts list.
 
 ## Observability: tokens, cost, traces and audit
 
@@ -190,8 +218,10 @@ src/engine/
   compile.ts      canvas graph → LangGraph StateGraph (edges, conditional edges, joins)
   run.ts          run lifecycle, streamEvents → event bus → SSE (/api/runs/:id/stream)
   validate.ts     graph checks (trigger, required fields, joins, loops without exits)
+  approvals.ts    deciding, listing and expiring Approval steps (resume lives in run.ts)
   tools/          LangChain tools for the Agent node
-src/lib/          db access, settings, providers, checkpointer, RAG, scheduler, sandbox
+src/lib/          db access, settings, providers, checkpointer, RAG, scheduler, sandbox,
+                  kv.ts (data store), web.ts (fetch + search), feed.ts, triggers.ts (feed / email), email.ts
 src/components/editor/   React Flow editor (zustand store, palette, config panel, run console)
 ```
 

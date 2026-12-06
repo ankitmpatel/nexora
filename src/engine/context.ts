@@ -21,6 +21,8 @@ export interface RunContext {
   tracer: RunTracer;
   /** Set when the workflow has auditing on. */
   audit?: AuditLog;
+  /** On resume: the step rows of the Approval steps the run paused at, so they're reused, not duplicated. */
+  resumeSteps?: Map<string, { stepId: string; startedAt: number }>;
 }
 
 export interface NodeExecContext {
@@ -29,6 +31,8 @@ export interface NodeExecContext {
   graph: WorkflowGraph;
   state: WorkflowStateType;
   scope: TemplateScope;
+  /** This execution's run_steps row: pass it to callWorkflow so a sub-run's cost lands on this step. */
+  stepId: string;
   /** Config to pass to LangChain calls so callbacks/streaming/cancellation propagate. */
   lc: RunnableConfig;
 }

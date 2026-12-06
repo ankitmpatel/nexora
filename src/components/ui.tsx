@@ -108,7 +108,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
 
 export function StatusDot({ status }: { status?: string | null }) {
   const c =
-    status === "succeeded" ? "bg-success" : status === "failed" ? "bg-danger" : status === "running" ? "bg-accent animate-pulse" : status === "cancelled" ? "bg-warning" : "bg-border-strong";
+    status === "succeeded" ? "bg-success" : status === "failed" ? "bg-danger" : status === "running" ? "bg-accent animate-pulse" : status === "cancelled" ? "bg-warning" : status === "waiting" ? "bg-warning animate-pulse" : "bg-border-strong";
   return <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", c)} />;
 }
 

@@ -32,9 +32,10 @@ export function emit(runId: string, event: RunEvent) {
     ch.events.push(event);
   }
   ch.emitter.emit("event", event);
-  if (event.type === "run_finished") {
+  // A paused run ends its stream too; resuming opens a new channel for the same run id.
+  if (event.type === "run_finished" || event.type === "run_waiting") {
     ch.done = true;
-    setTimeout(() => channels.delete(runId), RETAIN_MS).unref?.();
+    setTimeout(() => channels.get(runId) === ch && channels.delete(runId), RETAIN_MS).unref?.();
   }
 }
 

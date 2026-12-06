@@ -44,10 +44,11 @@ export const runs = sqliteTable(
     workflowId: text("workflow_id")
       .notNull()
       .references(() => workflows.id, { onDelete: "cascade" }),
-    status: text("status", { enum: ["queued", "running", "succeeded", "failed", "cancelled"] })
+    /** waiting: paused at an Approval step until someone decides. */
+    status: text("status", { enum: ["queued", "running", "waiting", "succeeded", "failed", "cancelled"] })
       .notNull()
       .default("queued"),
-    trigger: text("trigger", { enum: ["manual", "webhook", "cron", "workflow", "api"] })
+    trigger: text("trigger", { enum: ["manual", "webhook", "cron", "workflow", "api", "poll", "email"] })
       .notNull()
       .default("manual"),
     sessionId: text("session_id"),
@@ -103,7 +104,7 @@ export const runSteps = sqliteTable(
       .references(() => runs.id, { onDelete: "cascade" }),
     nodeId: text("node_id").notNull(),
     nodeType: text("node_type").notNull(),
-    status: text("status", { enum: ["running", "succeeded", "failed"] }).notNull(),
+    status: text("status", { enum: ["running", "waiting", "succeeded", "failed"] }).notNull(),
     input: text("input_json", { mode: "json" }).$type<unknown>(),
     output: text("output_json", { mode: "json" }).$type<unknown>(),
     error: text("error"),
@@ -392,3 +393,48 @@ export type LlmModel = typeof llmModels.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type AuthSession = typeof authSessions.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
+
+/**
+ * Key-value data that lasts across runs (Data store node, store_* agent tools, poll trigger de-duplication).
+ * scope: "agent:<id>", "workflow:<id>" or "trigger:<workflowId>".
+ */
+export const kvStore = sqliteTable(
+  "kv_store",
+  {
+    scope: text("scope").notNull(),
+    key: text("key").notNull(),
+    value: text("value_json", { mode: "json" }).$type<unknown>(),
+    updatedAt: integer("updated_at").notNull().$defaultFn(now),
+    /** Null = never expires. */
+    expiresAt: integer("expires_at"),
+  },
+  (t) => [primaryKey({ columns: [t.scope, t.key] }), index("kv_store_expires_idx").on(t.expiresAt)],
+);
+
+/** A run paused at an Approval step. Deciding every pending approval of a run resumes it. */
+export const approvals = sqliteTable(
+  "approvals",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    workflowId: text("workflow_id").notNull(),
+    stepId: text("step_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    /** LangGraph's interrupt id: the key for this approval's value when the run resumes. */
+    interruptId: text("interrupt_id").notNull(),
+    message: text("message").notNull().default(""),
+    status: text("status", { enum: ["pending", "approved", "rejected", "expired", "cancelled"] })
+      .notNull()
+      .default("pending"),
+    decidedBy: text("decided_by"),
+    comment: text("comment"),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+    decidedAt: integer("decided_at"),
+    expiresAt: integer("expires_at"),
+  },
+  (t) => [index("approvals_run_idx").on(t.runId), index("approvals_status_idx").on(t.status, t.expiresAt)],
+);
+
+export type Approval = typeof approvals.$inferSelect;

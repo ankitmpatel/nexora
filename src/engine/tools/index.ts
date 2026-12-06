@@ -4,7 +4,11 @@ import { inArray } from "drizzle-orm";
 import { db, schema } from "@/db/client";
 import { evalMath, runSandboxed } from "@/lib/sandbox";
 import { searchKnowledgeBase } from "@/lib/rag/kb";
+import { agentScope, kvGet, kvList, kvSet } from "@/lib/kv";
+import { parseRecipients, recipientAllowed, sendWorkflowEmail } from "@/lib/email";
 import { httpRequest } from "./http";
+import { fetchPage, webSearch } from "@/lib/web";
+import { hostAllowed } from "@/lib/netguard";
 import type { RunContext } from "../context";
 
 export interface ToolBuildOptions {
@@ -12,6 +16,7 @@ export interface ToolBuildOptions {
   kbId?: string;
   workflowIds?: string[];
   httpAllowlist?: string;
+  emailAllowlist?: string;
   run: RunContext;
 }
 
@@ -103,6 +108,133 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
           name: "knowledge_base_search",
           description: "Search the knowledge base for passages relevant to a query. Use it for questions about the user's documents.",
           schema: z.object({ query: z.string(), k: z.number().int().min(1).max(10).optional() }),
+        },
+      ),
+    );
+  }
+
+  if (enabled.has("send_email")) {
+    const allowlist = opts.emailAllowlist ?? "";
+    out.push(
+      tool(
+        async ({ to, subject, body }) => {
+          let recipients: string[];
+          try {
+            recipients = parseRecipients(to);
+          } catch (e) {
+            return `Error: ${(e as Error).message}`;
+          }
+          const blocked = recipients.filter((r) => !recipientAllowed(r, allowlist));
+          if (blocked.length) {
+            return `Error: not allowed to email ${blocked.join(", ")}. ${allowlist.trim() ? `Allowed recipients: ${allowlist}.` : "Only the app's own users can be emailed."}`;
+          }
+          return JSON.stringify(await sendWorkflowEmail({ to: recipients, subject, body }));
+        },
+        {
+          name: "send_email",
+          description: "Send a plain-text email. Only allowed recipients can be emailed; others are refused.",
+          schema: z.object({
+            to: z.string().describe("Recipient address(es), comma-separated"),
+            subject: z.string(),
+            body: z.string().describe("Plain-text body"),
+          }),
+        },
+      ),
+    );
+  }
+
+  if (enabled.has("fetch_url")) {
+    const allow = (opts.httpAllowlist ?? "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+    out.push(
+      tool(
+        async ({ url }) => {
+          try {
+            const host = new URL(url).hostname.toLowerCase();
+            if (allow.length && !hostAllowed(host, allow)) return `Error: host ${host} is not in the allowed hosts list (${allow.join(", ")}).`;
+            const page = await fetchPage(url, { allowlist: allow, signal: opts.run.signal });
+            return `${page.title ? `# ${page.title}\n` : ""}${page.url} (HTTP ${page.status})\n\n${page.text}`;
+          } catch (e) {
+            return `Error: ${(e as Error).message}`;
+          }
+        },
+        {
+          name: "fetch_url",
+          description: "Read a web page and return its text (links kept as 'text (url)'). Use it to read search results or pages the user mentions.",
+          schema: z.object({ url: z.string().describe("Absolute http(s) URL") }),
+        },
+      ),
+    );
+  }
+
+  // Added even when no provider is set: the tool's error tells the user where to set one up.
+  if (enabled.has("web_search")) {
+    out.push(
+      tool(
+        async ({ query, count }) => {
+          try {
+            const results = await webSearch(query, count ?? 5, opts.run.signal);
+            if (!results.length) return "No results.";
+            return results.map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`).join("\n\n");
+          } catch (e) {
+            return `Error: ${(e as Error).message}`;
+          }
+        },
+        {
+          name: "web_search",
+          description: "Search the web. Returns titles, URLs and snippets; read a page with fetch_url for details.",
+          schema: z.object({ query: z.string(), count: z.number().int().min(1).max(10).optional() }),
+        },
+      ),
+    );
+  }
+
+  if (enabled.has("data_store")) {
+    const scope = agentScope(opts.run.agentId);
+    out.push(
+      tool(
+        async ({ key }) => {
+          const hit = kvGet(scope, key);
+          return hit ? JSON.stringify({ key, value: hit.value }) : `No value stored under "${key}".`;
+        },
+        {
+          name: "store_get",
+          description: "Read a value saved earlier (by any run of this agent) under a key.",
+          schema: z.object({ key: z.string() }),
+        },
+      ),
+      tool(
+        async ({ key, value, ttlSeconds }) => {
+          let v: unknown = value;
+          try {
+            v = JSON.parse(value);
+          } catch {
+            /* keep as text */
+          }
+          kvSet(scope, key, v, ttlSeconds);
+          return `Saved "${key}".`;
+        },
+        {
+          name: "store_set",
+          description: "Save a value under a key so later runs of this agent can read it. Overwrites any existing value.",
+          schema: z.object({
+            key: z.string(),
+            value: z.string().describe("Text, or JSON for structured values"),
+            ttlSeconds: z.number().int().positive().optional().describe("Forget the value after this many seconds"),
+          }),
+        },
+      ),
+      tool(
+        async ({ prefix }) => {
+          const items = kvList(scope, prefix ?? "", 50);
+          return items.length ? JSON.stringify(items.map(({ key, value }) => ({ key, value }))) : "Nothing stored yet.";
+        },
+        {
+          name: "store_list",
+          description: "List saved keys and values (up to 50), optionally only keys starting with a prefix.",
+          schema: z.object({ prefix: z.string().optional() }),
         },
       ),
     );

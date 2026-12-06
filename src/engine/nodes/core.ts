@@ -6,6 +6,7 @@ import { searchKnowledgeBase } from "@/lib/rag/kb";
 import type { NodeExecContext, NodeExecutor } from "../context";
 import { stringify } from "../template";
 import { httpRequest } from "../tools/http";
+import { agentScope, kvDelete, kvGet, kvIncrement, kvList, kvSeen, kvSet, workflowScope } from "@/lib/kv";
 import { messageText, modelSpec } from "./ai";
 
 const sandboxScope = (ctx: NodeExecContext) => ({
@@ -136,6 +137,34 @@ export const kbRetrieveNode: NodeExecutor = async (_ctx, c) => {
   const chunks = await searchKnowledgeBase(String(c.kbId), query, Number(c.topK) || 4);
   const text = chunks.map((h, i) => `[${i + 1}] ${h.document}\n${h.content}`).join("\n\n");
   return { output: { text, chunks, query } };
+};
+
+export const dataStoreNode: NodeExecutor = async (ctx, c) => {
+  const scope = c.scope === "workflow" ? workflowScope(ctx.run.workflowId) : agentScope(ctx.run.agentId);
+  const op = String(c.operation ?? "get");
+  const ttl = Number(c.ttlSeconds) > 0 ? Number(c.ttlSeconds) : undefined;
+  if (op === "list") {
+    const items = kvList(scope, stringify(c.prefix)).map(({ key, value }) => ({ key, value }));
+    return { output: { items, count: items.length } };
+  }
+  const key = stringify(c.key).trim();
+  if (!key) throw new Error("The key is empty. Check that its {{paths}} resolve.");
+  switch (op) {
+    case "get": {
+      const hit = kvGet(scope, key);
+      return { output: { key, value: hit?.value ?? null, found: !!hit } };
+    }
+    case "set":
+      return { output: { key, value: kvSet(scope, key, c.value, ttl).value } };
+    case "increment":
+      return { output: { key, value: kvIncrement(scope, key, Number(c.by ?? 1) || 0, ttl) } };
+    case "seen":
+      return { output: { key, seen: kvSeen(scope, key, ttl) } };
+    case "delete":
+      return { output: { deleted: kvDelete(scope, key) } };
+    default:
+      throw new Error(`Unknown operation: ${op}`);
+  }
 };
 
 export const memoryClearNode: NodeExecutor = async (ctx, c) => {

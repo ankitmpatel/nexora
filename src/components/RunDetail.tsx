@@ -6,6 +6,7 @@ import { Activity, Bot, Download, GitBranch, ShieldAlert, ShieldCheck, Workflow,
 import type { Run, RunAuditEvent, RunSpan, RunStep } from "@/db/schema";
 import { Badge, Card, Label, StatusDot, api, cn, duration, formatMs, formatTokens, formatUsd } from "./ui";
 import { OutputView } from "./editor/RunPanel";
+import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
 
 export interface ChildRun {
   id: string;
@@ -46,8 +47,28 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
     return () => clearInterval(t);
   }, [run.id, run.status]);
 
+  // A paused run: show what it's waiting for.
+  const [approvals, setApprovals] = useState<ApprovalCardData[]>([]);
+  useEffect(() => {
+    if (run.status !== "waiting") return;
+    api<{ approvals: ApprovalCardData[] }>(`/api/approvals?runId=${run.id}&status=pending`).then((r) => setApprovals(r.approvals), () => {});
+  }, [run.id, run.status]);
+  const refresh = () => api<RunTrace>(`/api/runs/${run.id}`).then(setData).catch(() => {});
+
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-6 py-6">
+      {run.status === "waiting" &&
+        approvals.map((a) => (
+          <ApprovalCard
+            key={a.id}
+            approval={a}
+            label={labels[a.nodeId] ?? a.nodeId}
+            onDecided={() => {
+              setApprovals((xs) => xs.filter((x) => x.id !== a.id));
+              void refresh();
+            }}
+          />
+        ))}
       <Summary run={run} parent={parent} subRuns={children} />
       <div className="flex items-center gap-4 border-b border-border text-sm">
         {(

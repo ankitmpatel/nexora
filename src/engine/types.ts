@@ -32,7 +32,26 @@ export type RunEvent =
   | { type: "token"; nodeId: string; text: string }
   | { type: "tool_started"; nodeId: string; tool: string; input: unknown; at: number }
   | { type: "tool_finished"; nodeId: string; tool: string; output: unknown; at: number }
+  | { type: "node_waiting"; nodeId: string; stepId: string; message: string; at: number }
+  | { type: "run_waiting"; approvals: PendingApproval[]; at: number; usage?: StepUsage }
   | { type: "run_finished"; status: "succeeded" | "failed" | "cancelled"; output?: unknown; error?: string; at: number; usage?: StepUsage };
+
+/** An Approval step a paused run is waiting on. */
+export interface PendingApproval {
+  id: string;
+  nodeId: string;
+  message: string;
+  expiresAt: number | null;
+}
+
+/** What an Approval step receives when the run resumes. */
+export interface ApprovalDecision {
+  approved: boolean;
+  comment?: string;
+  by: string;
+  /** Set when nobody decided in time. */
+  expired?: boolean;
+}
 
 /** Tokens and cost of a step or run, sent with node_finished / run_finished. Cost is null when no call had a price. */
 export interface StepUsage {

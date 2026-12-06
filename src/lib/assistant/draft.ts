@@ -1,4 +1,4 @@
-import { NODE_META_MAP, NOTES_FIELD, CONTINUE_ON_ERROR_FIELD, defaultConfig, type FieldDef } from "@/engine/nodes/meta";
+import { NODE_META_MAP, NOTES_FIELD, commonFields, defaultConfig, isBranching, nodeOutputs, type FieldDef } from "@/engine/nodes/meta";
 import { validateGraph } from "@/engine/validate";
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from "@/engine/types";
 
@@ -74,7 +74,7 @@ export class Draft {
   // ---- config checking ----
 
   private fieldsFor(type: string): FieldDef[] {
-    return [...NODE_META_MAP[type].fields, NOTES_FIELD, ...(type === "trigger" ? [] : [CONTINUE_ON_ERROR_FIELD])];
+    return [...NODE_META_MAP[type].fields, NOTES_FIELD, ...commonFields(type)];
   }
 
   /** Resolve a lookup reference given as an id or a (case-insensitive) name. */
@@ -142,6 +142,8 @@ export class Draft {
         return String(v ?? "");
       case "knowledgeBase":
         return v ? this.resolveRef("knowledge base", this.lookups.knowledgeBases, v) : "";
+      case "workflow":
+        return v ? this.resolveRef("workflow", this.lookups.workflows, v) : "";
       case "workflows":
         return (Array.isArray(v) ? v : [v]).filter(Boolean).map((x) => this.resolveRef("workflow", this.lookups.workflows, x));
       case "mcpServers":
@@ -208,12 +210,13 @@ export class Draft {
     const t = this.node(a.target);
     if (s.id === t.id) throw new Error("A node can't connect to itself.");
     const sMeta = NODE_META_MAP[s.type];
-    if (!sMeta.outputs.length) throw new Error(`${sMeta.label} nodes have no outputs; nothing can follow "${s.id}".`);
+    const outputs = nodeOutputs(s.type, s.data.config);
+    if (!outputs.length) throw new Error(`${sMeta.label} nodes have no outputs; nothing can follow "${s.id}".`);
     if (!NODE_META_MAP[t.type].inputs.length) throw new Error("Nothing can connect into the trigger.");
     let handle: string | null = null;
-    if (sMeta.outputs.length > 1) {
+    if (isBranching(s.type, s.data.config)) {
       const h = String(a.handle ?? "");
-      if (!sMeta.outputs.includes(h)) throw new Error(`"${s.id}" is a ${sMeta.label}: say which branch with handle = ${sMeta.outputs.map((o) => `"${o}"`).join(" or ")}.`);
+      if (!outputs.includes(h)) throw new Error(`"${s.id}" is a ${sMeta.label}: say which branch with handle = ${outputs.map((o) => `"${o}"`).join(" or ")}.`);
       handle = h;
     }
     if (this.edges.some((e) => e.source === s.id && e.target === t.id && (e.sourceHandle ?? null) === handle)) return;

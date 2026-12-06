@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Trash2, AlertTriangle, Braces, ChevronRight, Database, StickyNote, Activity } from "lucide-react";
-import { CONTINUE_ON_ERROR_FIELD, NODE_META_MAP, NOTES_FIELD, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
+import { NODE_META_MAP, NOTES_FIELD, commonFields, errorMode, isFieldVisible, type FieldDef } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { ModelPicker } from "@/components/ModelPicker";
 import { Badge, Button, Input, Label, Select, Textarea, Toggle, api, cn, formatMs, formatTokens, formatUsd } from "@/components/ui";
@@ -75,7 +75,7 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
     });
   };
 
-  const fields = [...meta.fields, ...(node.type !== "trigger" ? [CONTINUE_ON_ERROR_FIELD] : []), NOTES_FIELD];
+  const fields = [...meta.fields, ...commonFields(node.type ?? ""), NOTES_FIELD];
   const notes = String(node.data.config.notes ?? "").trim();
 
   return (
@@ -189,8 +189,9 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
               <Field
                 key={f.key}
                 field={f}
-                value={config[f.key] ?? f.default}
-                onChange={(v) => set(f.key, v)}
+                value={f.key === "onError" ? errorMode(config) : (config[f.key] ?? f.default)}
+                // onError replaces the older continueOnError switch: clear it so the two can't disagree.
+                onChange={(v) => (f.key === "onError" ? updateConfig(node.id, { onError: v, continueOnError: undefined }) : set(f.key, v))}
                 onFocus={(el) => (lastFocused.current = { key: f.key, el })}
                 selfId={useEditor.getState().meta.id}
               />
@@ -328,6 +329,25 @@ function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; v
           {help}
         </div>
       );
+    case "workflow": {
+      const options = lookups.workflows.filter((w) => w.id !== selfId);
+      return (
+        <div>
+          {label}
+          <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value || undefined)}>
+            <option value="">Select…</option>
+            {options.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+                {w.agentId !== agentId ? " (other agent)" : ""}
+              </option>
+            ))}
+          </Select>
+          {!options.length && <p className="mt-1 text-[11px] text-muted">No other workflows yet.</p>}
+          {help}
+        </div>
+      );
+    }
     case "workflows": {
       const arr = Array.isArray(value) ? (value as string[]) : [];
       const options = lookups.workflows.filter((w) => w.id !== selfId);

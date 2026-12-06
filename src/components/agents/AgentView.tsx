@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import { Copy, GraduationCap, MessageSquare, Plus, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Copy, Database, GraduationCap, Mail, MessageSquare, Plus, Rss, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
 import type { Agent, Session } from "@/db/schema";
 import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
 import { PageHeader } from "@/components/PageHeader";
@@ -22,10 +22,10 @@ interface WorkflowRow {
   triggerMode: string;
 }
 
-const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock };
+const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock, poll: Rss, email: Mail };
 
 export function AgentView({ agent, workflows, sessions }: { agent: Agent; workflows: WorkflowRow[]; sessions: Session[] }) {
-  const [tab, setTab] = useState<"workflows" | "sessions" | "settings">("workflows");
+  const [tab, setTab] = useState<"workflows" | "sessions" | "data" | "settings">("workflows");
   return (
     <>
       <PageHeader
@@ -41,19 +41,20 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
       />
       <div className="mx-auto max-w-6xl px-6">
         <div className="flex gap-4 border-b border-border">
-          {(["workflows", "sessions", "settings"] as const).map((t) => (
+          {(["workflows", "sessions", "data", "settings"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
               className={cn("-mb-px border-b-2 py-2.5 text-sm font-medium capitalize", tab === t ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}
             >
-              {t === "sessions" ? `Memory sessions (${sessions.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t}
+              {t === "sessions" ? `Memory sessions (${sessions.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t === "data" ? "Stored data" : t}
             </button>
           ))}
         </div>
         <div className="py-6">
           {tab === "workflows" && <WorkflowList agentId={agent.id} workflows={workflows} />}
           {tab === "sessions" && <SessionList agentId={agent.id} sessions={sessions} />}
+          {tab === "data" && <StoredData agentId={agent.id} />}
           {tab === "settings" && <AgentSettings agent={agent} />}
         </div>
       </div>
@@ -223,6 +224,78 @@ function NewWorkflowButton({ agentId }: { agentId: string }) {
         </div>
       </Modal>
     </>
+  );
+}
+
+interface StoreEntry {
+  scope: string;
+  scopeLabel: string;
+  key: string;
+  value: unknown;
+  updatedAt: number;
+  expiresAt: number | null;
+}
+
+/** Values saved by Data store nodes and the agent's store_* tools. */
+function StoredData({ agentId }: { agentId: string }) {
+  const [entries, setEntries] = useState<StoreEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    api<{ entries: StoreEntry[] }>(`/api/agents/${agentId}/store`).then(
+      (r) => setEntries(r.entries),
+      (e) => setError((e as Error).message),
+    );
+  }, [agentId, version]);
+  const remove = async (scope: string, key?: string) => {
+    await api(`/api/agents/${agentId}/store`, { method: "DELETE", json: { scope, key } });
+    setVersion((v) => v + 1);
+  };
+
+  if (error) return <p className="text-sm text-danger">{error}</p>;
+  if (!entries) return <p className="text-sm text-muted">Loading…</p>;
+  if (!entries.length)
+    return (
+      <EmptyState icon={<Database size={22} />} title="Nothing stored yet">
+        Data store nodes and the agent&apos;s data store tools save values here. They last between runs.
+      </EmptyState>
+    );
+  const groups = [...new Set(entries.map((e) => e.scope))];
+  return (
+    <div className="space-y-4">
+      {groups.map((scope) => {
+        const rows = entries.filter((e) => e.scope === scope);
+        return (
+          <Card key={scope}>
+            <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+              <Database size={14} className="text-muted" />
+              <span className="text-sm font-medium">{rows[0].scopeLabel}</span>
+              <Badge>{rows.length}</Badge>
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => remove(scope)}>
+                Clear all
+              </Button>
+            </div>
+            {rows.map((e, i) => (
+              <div key={e.key} className={cn("flex items-start gap-3 px-4 py-2", i && "border-t border-border")}>
+                <span className="w-56 shrink-0 truncate font-mono text-xs" title={e.key}>
+                  {e.key}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={JSON.stringify(e.value)}>
+                  {JSON.stringify(e.value)}
+                </span>
+                <span className="shrink-0 text-xs text-muted" suppressHydrationWarning>
+                  {timeAgo(e.updatedAt)}
+                  {e.expiresAt ? " · expires" : ""}
+                </span>
+                <button onClick={() => remove(scope, e.key)} className="shrink-0 text-muted hover:text-danger" aria-label={`Delete ${e.key}`}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </Card>
+        );
+      })}
+    </div>
   );
 }
 

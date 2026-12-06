@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Activity, ChevronDown, ExternalLink, History, Play, ShieldCheck, Square, Wrench } from "lucide-react";
 import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd, timeAgo } from "@/components/ui";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
+import { ApprovalCard } from "@/components/ApprovalCard";
 import { useEditor } from "./store";
 
 interface RunRow {
@@ -24,7 +25,20 @@ interface RunRow {
   audited: boolean;
 }
 
-export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (input: unknown, sessionId: string) => void; onCancel: () => void; onLoadRun: (runId: string) => void; onClose: () => void }) {
+export function RunPanel({
+  onRun,
+  onCancel,
+  onLoadRun,
+  onResumed,
+  onClose,
+}: {
+  onRun: (input: unknown, sessionId: string) => void;
+  onCancel: () => void;
+  onLoadRun: (runId: string) => void;
+  /** An approval let the paused run continue: follow it again. */
+  onResumed: (runId: string) => void;
+  onClose: () => void;
+}) {
   const run = useEditor((s) => s.run);
   const nodes = useEditor((s) => s.nodes);
   const workflowId = useEditor((s) => s.meta.id);
@@ -59,7 +73,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
     }
   };
 
-  const running = run.status === "running";
+  const running = run.status === "running" || run.status === "waiting";
   const streaming = Object.entries(run.tokens).filter(([id, t]) => t && run.nodeStatus[id] === "running");
 
   return (
@@ -164,6 +178,12 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
               <p className="text-sm text-muted">—</p>
             ) : run.error ? (
               <pre className="rounded-md bg-danger/10 p-2 font-mono text-[11px] whitespace-pre-wrap text-danger">{run.error}</pre>
+            ) : run.status === "waiting" ? (
+              <div className="space-y-2">
+                {(run.approvals ?? []).map((a) => (
+                  <ApprovalCard key={a.id} approval={a} label={label(a.nodeId)} compact onDecided={(r) => r.resumed && onResumed(r.runId)} />
+                ))}
+              </div>
             ) : running ? (
               <p className="text-sm text-muted">Running…</p>
             ) : (

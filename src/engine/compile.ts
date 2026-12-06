@@ -1,11 +1,12 @@
-import { END, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
+import { END, START, StateGraph, isGraphInterrupt, type BaseCheckpointSaver, type GraphInterrupt, type LangGraphRunnableConfig, type StateSnapshot } from "@langchain/langgraph";
 import { nanoid } from "nanoid";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db/client";
 import type { WorkflowGraph, WorkflowNode } from "./types";
 import { WorkflowState, type WorkflowStateType, type WorkflowStateUpdate } from "./state";
 import { getNodeDefinition } from "./registry";
-import { defaultConfig } from "./nodes/meta";
+import { commonFields, defaultConfig, errorMode, isBranching, nodeOutputs, retryCount } from "./nodes/meta";
+import { sleep } from "./nodes/flow";
 import { resolveConfig, unresolvedRefs, type TemplateScope } from "./template";
 import { reachableFrom, validateGraph } from "./validate";
 import type { NodeExecContext, NodeResult, RunContext } from "./context";
@@ -59,12 +60,15 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       run: { id: run.runId, sessionId: run.sessionId },
     };
     const rawConfig = { ...defaultConfig(node.type), ...(node.data?.config ?? {}) };
-    const stepId = nanoid();
-    const startedAt = Date.now();
+    // A resumed Approval step continues the step it paused in rather than starting a new one.
+    const resumed = run.resumeSteps?.get(node.id);
+    if (resumed) run.resumeSteps!.delete(node.id);
+    const stepId = resumed?.stepId ?? nanoid();
+    const startedAt = resumed?.startedAt ?? Date.now();
 
     let resolved: Record<string, unknown>;
     let result: NodeResult;
-    const ctx: Omit<NodeExecContext, "lc"> = { run, node, graph, state, scope };
+    const ctx: Omit<NodeExecContext, "lc"> = { run, node, graph, state, scope, stepId };
     try {
       resolved = resolveConfig(rawConfig, scope, rawKeys);
     } catch (e) {
@@ -72,9 +76,13 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       void e;
     }
     const warnings = unresolvedRefs(rawConfig, scope, rawKeys).map((ref) => `{{${ref}}} resolved to nothing. Check the path against the upstream node's output.`);
-    db.insert(schema.runSteps)
-      .values({ id: stepId, runId: run.runId, nodeId: node.id, nodeType: node.type, status: "running", input: truncateForLog({ prev: scope.prev, config: resolved, ...(warnings.length ? { warnings } : {}) }), startedAt })
-      .run();
+    if (resumed) {
+      db.update(schema.runSteps).set({ status: "running" }).where(eq(schema.runSteps.id, stepId)).run();
+    } else {
+      db.insert(schema.runSteps)
+        .values({ id: stepId, runId: run.runId, nodeId: node.id, nodeType: node.type, status: "running", input: truncateForLog({ prev: scope.prev, config: resolved, ...(warnings.length ? { warnings } : {}) }), startedAt })
+        .run();
+    }
     run.emit({ type: "node_started", nodeId: node.id, nodeType: node.type, stepId, input: truncateForLog({ prev: scope.prev }, 4000), at: startedAt });
     for (const message of warnings) run.emit({ type: "node_warning", nodeId: node.id, message, at: startedAt });
     run.audit?.append("step.started", { nodeType: node.type, label: node.data?.label ?? null, prev: digest(scope.prev), config: digest(resolved), ...(warnings.length ? { warnings } : {}) }, { stepId, nodeId: node.id });
@@ -91,24 +99,49 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
       return t;
     };
 
+    const mode = errorMode(rawConfig);
+    const retries = commonFields(node.type).some((f) => f.key === "retries") ? retryCount(rawConfig) : 0;
+    const firstDelay = Number(rawConfig.retryDelayMs) >= 0 ? Number(rawConfig.retryDelayMs) : 1000;
+    let attempts = 0;
     try {
-      if (run.signal?.aborted) throw new Error("Run cancelled");
-      result = await def.execute(
-        {
-          ...ctx,
-          lc: {
-            callbacks: config.callbacks,
-            signal: run.signal,
-            tags: [`${NODE_TAG_PREFIX}${node.id}`],
-            metadata: { wf_node: node.id, wf_run: run.runId, wf_step: stepId },
-          },
-        },
-        resolved,
-      );
+      for (;;) {
+        attempts++;
+        try {
+          if (run.signal?.aborted) throw new Error("Run cancelled");
+          result = await def.execute(
+            {
+              ...ctx,
+              lc: {
+                callbacks: config.callbacks,
+                signal: run.signal,
+                tags: [`${NODE_TAG_PREFIX}${node.id}`],
+                metadata: { wf_node: node.id, wf_run: run.runId, wf_step: stepId },
+              },
+            },
+            resolved,
+          );
+          break;
+        } catch (err) {
+          if (isGraphInterrupt(err) || attempts > retries || run.signal?.aborted) throw err;
+          const waitMs = Math.min(60_000, firstDelay * 2 ** (attempts - 1));
+          const message = err instanceof Error ? err.message : String(err);
+          run.emit({ type: "node_warning", nodeId: node.id, message: `Attempt ${attempts} failed: ${message}. Retrying in ${waitMs < 1000 ? `${waitMs}ms` : `${(waitMs / 1000).toFixed(1)}s`}.`, at: Date.now() });
+          run.audit?.append("step.retry", { attempt: attempts, error: message, waitMs }, { stepId, nodeId: node.id });
+          await sleep(waitMs, run.signal);
+        }
+      }
     } catch (err) {
+      if (isGraphInterrupt(err)) {
+        // An Approval step paused the run: not a failure. LangGraph saves the state and stops.
+        const value = (err as GraphInterrupt).interrupts?.[0]?.value as { message?: string } | undefined;
+        db.update(schema.runSteps).set({ status: "waiting" }).where(eq(schema.runSteps.id, stepId)).run();
+        run.emit({ type: "node_waiting", nodeId: node.id, stepId, message: value?.message ?? "", at: Date.now() });
+        run.audit?.append("step.waiting", { message: digest(value?.message ?? "") }, { stepId, nodeId: node.id });
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
-      if (rawConfig.continueOnError && !run.signal?.aborted) {
-        result = { output: { error: message } };
+      if (mode !== "fail" && !run.signal?.aborted) {
+        result = { output: { error: message, ...(attempts > 1 ? { attempts } : {}) }, ...(mode === "route" ? { route: "error" } : {}) };
       } else {
         // Calls made before the failure still cost money: keep their tokens on the step.
         const usage = usageNow();
@@ -121,6 +154,9 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
         throw err instanceof Error ? Object.assign(err, { nodeId: node.id }) : new Error(message);
       }
     }
+
+    // In "go to the error output" mode a node without its own routing takes its normal output on success.
+    if (mode === "route" && result.route === undefined) result.route = nodeOutputs(node.type, rawConfig)[0];
 
     const finishedAt = Date.now();
     const usage = usageNow(result.usage);
@@ -137,7 +173,7 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
     run.emit({ type: "node_finished", nodeId: node.id, stepId, output: truncateForLog(result.output, 8000), at: finishedAt, durationMs: finishedAt - startedAt, ...(hasUsage ? { usage: toStepUsage(usage) } : {}) });
     run.audit?.append(
       "step.finished",
-      { output: digest(result.output), durationMs: finishedAt - startedAt, ...(result.route !== undefined ? { route: result.route } : {}), ...(hasUsage ? { usage: toStepUsage(usage), models: usage.models } : {}) },
+      { output: digest(result.output), durationMs: finishedAt - startedAt, ...(attempts > 1 ? { attempts } : {}), ...(result.route !== undefined ? { route: result.route } : {}), ...(hasUsage ? { usage: toStepUsage(usage), models: usage.models } : {}) },
       { stepId, nodeId: node.id },
     );
 
@@ -160,7 +196,9 @@ function makeNodeFn(node: WorkflowNode, graph: WorkflowGraph) {
  * - Merge(all) → addEdge([sources], merge) so it waits for every branch
  * - cycles are allowed, bounded by recursionLimit at invoke time
  */
-export function compileWorkflow(graph: WorkflowGraph) {
+export const hasApproval = (graph: WorkflowGraph) => graph.nodes.some((n) => n.type === "approval");
+
+export function compileWorkflow(graph: WorkflowGraph, opts: { checkpointer?: BaseCheckpointSaver } = {}) {
   const errors = validateGraph(graph).filter((i) => i.level === "error");
   if (errors.length) throw new GraphValidationError(errors);
 
@@ -179,13 +217,13 @@ export function compileWorkflow(graph: WorkflowGraph) {
   const isJoin = (id: string) => byId.get(id)?.type === "merge" && (byId.get(id)?.data?.config?.mode ?? "all") === "all";
 
   for (const n of nodes) {
-    const meta = getNodeDefinition(n.type).meta;
     const out = edges.filter((e) => e.source === n.id);
 
-    if (meta.outputs.length > 1) {
+    if (isBranching(n.type, n.data?.config)) {
+      const handles = nodeOutputs(n.type, n.data?.config);
       const byHandle = new Map<string, string[]>();
-      for (const h of meta.outputs) byHandle.set(h, []);
-      for (const e of out) byHandle.get(e.sourceHandle ?? meta.outputs[0])?.push(lgName(e.target));
+      for (const h of handles) byHandle.set(h, []);
+      for (const e of out) byHandle.get(e.sourceHandle ?? handles[0])?.push(lgName(e.target));
       const destinations = [...new Set(out.map((e) => lgName(e.target))), END];
       sg.addConditionalEdges(
         lgName(n.id),
@@ -208,9 +246,10 @@ export function compileWorkflow(graph: WorkflowGraph) {
     if (sources.length) sg.addEdge(sources, lgName(m.id));
   }
 
-  return sg.compile() as {
+  return sg.compile(opts.checkpointer ? { checkpointer: opts.checkpointer } : undefined) as {
     streamEvents: (input: unknown, config: Record<string, unknown>) => AsyncIterable<StreamEventLike>;
     invoke: (input: unknown, config: Record<string, unknown>) => Promise<WorkflowStateType>;
+    getState: (config: Record<string, unknown>) => Promise<StateSnapshot>;
   };
 }
 

@@ -18,6 +18,21 @@ export function messageText(m: BaseMessage | undefined): string {
     .join("");
 }
 
+/** Extract: structured output shaped by a JSON Schema (tool calling / native structured output, per provider). */
+export const extractNode: NodeExecutor = async (ctx, c) => {
+  const schema = c.schema as Record<string, unknown> | undefined;
+  if (!schema || typeof schema !== "object" || Array.isArray(schema) || schema.type !== "object" || typeof schema.properties !== "object") {
+    throw new Error('The schema must be a JSON Schema object: { "type": "object", "properties": { … } }.');
+  }
+  const text = stringify(c.text);
+  if (!text.trim()) throw new Error("There is no text to extract from.");
+  const model = getChatModel(modelSpec(ctx, c));
+  const structured = model.withStructuredOutput(schema, { name: "extract" });
+  const instructions = stringify(c.instructions).trim();
+  const out = await structured.invoke([...(instructions ? [new SystemMessage(instructions)] : []), new HumanMessage(text)], ctx.lc);
+  return { output: out };
+};
+
 export function modelSpec(ctx: NodeExecContext, c: Record<string, unknown>): ModelSpec {
   return {
     provider: ((c.provider as string) || ctx.run.defaults.provider) as ProviderId,
@@ -115,6 +130,7 @@ export const agentNode: NodeExecutor = async (ctx, c) => {
     kbId: c.kbId as string | undefined,
     workflowIds: (c.workflowIds as string[]) ?? [],
     httpAllowlist: c.httpAllowlist as string | undefined,
+    emailAllowlist: c.emailAllowlist as string | undefined,
     run: ctx.run,
   });
   const mcpTools = await mcpToolsFor(

@@ -182,7 +182,7 @@ Return JSON with exactly these keys:
       3,
       200,
       "4b · Look up customer (HTTP)",
-      { method: "GET", url: "https://jsonplaceholder.typicode.com/users?email={{nodes.normalize.email}}", continueOnError: true, timeoutMs: 10000 },
+      { method: "GET", url: "https://jsonplaceholder.typicode.com/users?email={{nodes.normalize.email}}", onError: "continue", timeoutMs: 10000 },
       `Calls an API with the email in the URL. JSONPlaceholder is a free fake API standing in for your CRM.
 
 HTTP output is { status, ok, headers, body }, and the parsed JSON is under body. This API returns an array, so the customer's name is {{nodes.lookup.body[0].name}} (not nodes.lookup.name!).

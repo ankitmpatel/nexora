@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, BookOpen, LogOut, Plug, Settings } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bot, BookOpen, LogOut, Plug, Settings, ShieldCheck } from "lucide-react";
 import type { Theme } from "@/lib/theme";
 import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -10,6 +11,7 @@ import { api, cn } from "./ui";
 
 const ITEMS = [
   { href: "/", label: "Agents", icon: Bot, match: (p: string) => p === "/" || p.startsWith("/agents") || p.startsWith("/workflows") || p.startsWith("/runs") },
+  { href: "/approvals", label: "Approvals", icon: ShieldCheck, match: (p: string) => p.startsWith("/approvals") },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen, match: (p: string) => p.startsWith("/knowledge") },
   { href: "/mcp", label: "MCP", icon: Plug, match: (p: string) => p.startsWith("/mcp") },
   { href: "/settings", label: "Settings", icon: Settings, match: (p: string) => p.startsWith("/settings") },
@@ -20,6 +22,14 @@ const initials = (name: string, email: string) =>
 
 export function NavRail({ user, theme }: { user: { name: string; email: string }; theme: Theme }) {
   const pathname = usePathname();
+  // Pending approvals, refreshed on navigation and every 30 s.
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    const load = () => api<{ pending: number }>("/api/approvals?count=1").then((r) => setPending(r.pending), () => {});
+    load();
+    const t = setInterval(load, 30_000);
+    return () => clearInterval(t);
+  }, [pathname]);
   const signOut = async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     // Full page load on purpose: drops the client router cache of signed-in pages and re-renders the layout.
@@ -46,6 +56,11 @@ export function NavRail({ user, theme }: { user: { name: string; email: string }
           >
             <Icon size={18} />
             {label}
+            {href === "/approvals" && pending > 0 && (
+              <span className="absolute top-1 right-2 min-w-4 rounded-full bg-warning px-1 text-center text-[9px] leading-4 font-semibold text-white" aria-label={`${pending} pending`}>
+                {pending > 99 ? "99+" : pending}
+              </span>
+            )}
           </Link>
         );
       })}
