@@ -198,15 +198,16 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
 
   // ---- running ----
   const listen = useCallback(
-    (runId: string) => {
+    /** keep: a resumed run streams only what happens after the pause, so add to the current view. */
+    (runId: string, opts: { keep?: boolean } = {}) => {
       eventSource.current?.close();
-      resetRun(runId);
+      if (!opts.keep) resetRun(runId);
       const es = new EventSource(`/api/runs/${runId}/stream`);
       eventSource.current = es;
       es.onmessage = (m) => {
         const ev = JSON.parse(m.data) as RunEvent;
         applyRunEvent(ev);
-        if (ev.type === "run_finished") es.close();
+        if (ev.type === "run_finished" || ev.type === "run_waiting") es.close();
       };
       es.onerror = () => {
         if (useEditor.getState().run.status !== "running") es.close();
@@ -343,7 +344,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
             </ReactFlow>
             <ChatDock />
           </div>
-          {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={listen} onClose={() => setShowRun(false)} />}
+          {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={(id) => listen(id)} onResumed={(id) => listen(id, { keep: true })} onClose={() => setShowRun(false)} />}
         </div>
         <ConfigPanel onDelete={deleteNode} />
       </div>

@@ -1,5 +1,5 @@
 import type { WorkflowGraph } from "./types";
-import { NODE_META_MAP, defaultConfig, isFieldVisible } from "./nodes/meta";
+import { NODE_META_MAP, defaultConfig, isBranching, isFieldVisible, nodeOutputs, parseCases } from "./nodes/meta";
 
 export interface GraphIssue {
   level: "error" | "warning";
@@ -82,8 +82,13 @@ export function validateGraph(graph: WorkflowGraph): GraphIssue[] {
     if (n.type === "agent" && ((cfg.tools as string[]) ?? []).includes("kb_search") && !cfg.kbId) {
       issues.push({ level: "error", nodeId: n.id, message: "Agent: choose a knowledge base for the search tool." });
     }
-    if (n.type === "trigger" && cfg.mode === "cron" && typeof cfg.cron === "string" && cfg.cron.trim().split(/\s+/).length < 5) {
-      issues.push({ level: "error", nodeId: n.id, message: "Trigger: cron expression needs 5 (or 6) fields." });
+    if (n.type === "switch" && String(cfg.cases ?? "").trim() && parseCases(cfg.cases).length === 0) {
+      issues.push({ level: "error", nodeId: n.id, message: "Switch: add at least one case (\"default\" is added for you)." });
+    }
+    if (n.type === "trigger") {
+      const expr = cfg.mode === "cron" ? cfg.cron : cfg.mode === "poll" ? cfg.pollEvery : cfg.mode === "email" ? cfg.emailEvery : undefined;
+      if (typeof expr === "string" && expr.trim().split(/\s+/).length < 5) issues.push({ level: "error", nodeId: n.id, message: "Trigger: cron expression needs 5 (or 6) fields." });
+      if (cfg.mode === "poll" && !String(cfg.pollUrl ?? "").trim()) issues.push({ level: "error", nodeId: n.id, message: "Trigger: add the feed URL." });
     }
   }
 
@@ -97,7 +102,10 @@ export function validateGraph(graph: WorkflowGraph): GraphIssue[] {
     const sMeta = NODE_META_MAP[s.type];
     const tMeta = NODE_META_MAP[t.type];
     if (tMeta && tMeta.inputs.length === 0) issues.push({ level: "error", nodeId: t.id, message: `${tMeta.label} cannot have incoming connections.` });
-    if (sMeta && sMeta.outputs.length > 1 && !sMeta.outputs.includes(e.sourceHandle ?? "")) {
+    // A connection drawn before "go to the error output" was turned on has no handle: it is the normal output.
+    const sOutputs = nodeOutputs(s.type, s.data?.config);
+    const singleOut = !!sMeta && !sMeta.outputsFor && sMeta.outputs.length === 1;
+    if (sMeta && isBranching(s.type, s.data?.config) && !sOutputs.includes(e.sourceHandle ?? (singleOut ? sOutputs[0] : ""))) {
       issues.push({ level: "error", nodeId: s.id, message: `${sMeta.label}: connection from unknown output "${e.sourceHandle}".` });
     }
   }
@@ -105,8 +113,8 @@ export function validateGraph(graph: WorkflowGraph): GraphIssue[] {
   // Merge(all) joins wait for every source; a source that is a branch can never be guaranteed.
   for (const n of graph.nodes.filter((x) => x.type === "merge" && (x.data?.config?.mode ?? "all") === "all")) {
     const sources = graph.edges.filter((e) => e.target === n.id).map((e) => byId.get(e.source));
-    if (sources.some((s) => s && (NODE_META_MAP[s.type]?.outputs.length ?? 1) > 1)) {
-      issues.push({ level: "error", nodeId: n.id, message: "Merge (wait for all) can't take inputs straight from a Condition. Use 'Continue on any input'." });
+    if (sources.some((s) => s && isBranching(s.type, s.data?.config))) {
+      issues.push({ level: "error", nodeId: n.id, message: "Merge (wait for all) can't take inputs straight from a Condition or Switch. Use 'Continue on any input'." });
     }
     if (sources.length < 2) issues.push({ level: "warning", nodeId: n.id, message: "Merge has fewer than 2 inputs." });
   }
@@ -119,7 +127,7 @@ export function validateGraph(graph: WorkflowGraph): GraphIssue[] {
     const ids = graph.nodes.map((n) => n.id).filter((id) => reach.has(id));
     for (const comp of sccs(ids, graph.edges)) {
       const isLoop = comp.length > 1 || graph.edges.some((e) => e.source === comp[0] && e.target === comp[0]);
-      if (isLoop && !comp.some((id) => byId.get(id)?.type === "condition")) {
+      if (isLoop && !comp.some((id) => { const x = byId.get(id); return !!x && isBranching(x.type, x.data?.config); })) {
         issues.push({ level: "warning", nodeId: comp[0], message: "Loop without a Condition: it will run until the recursion limit." });
       }
     }

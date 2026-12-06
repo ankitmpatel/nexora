@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { KeySquare, Plus, Trash2, TriangleAlert } from "lucide-react";
 import type { PublicApiKey } from "@/lib/auth/apiKeys";
-import { Badge, Button, Card, Input, Label, Modal, Select, api, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Modal, Select, api } from "@/components/ui";
 import { CopyField } from "./CopyField";
+import { LocalTime, TimeAgo } from "@/components/Time";
 
 export interface KeyWorkflow {
   id: string;
@@ -213,9 +214,9 @@ export function ApiKeysCard({ initial, workflows }: { initial: PublicApiKey[]; w
                     <div className="font-mono text-xs text-muted">{k.prefix}…</div>
                   </td>
                   <td className="py-2 text-xs">{access(k)}</td>
-                  <td className="py-2 text-xs text-muted">{k.lastUsedAt ? timeAgo(k.lastUsedAt) : "never"}</td>
+                  <td className="py-2 text-xs text-muted"><TimeAgo ts={k.lastUsedAt} empty="never" /></td>
                   <td className="py-2 text-xs text-muted">
-                    {expired ? <Badge tone="danger">expired</Badge> : k.expiresAt ? new Date(k.expiresAt).toLocaleDateString() : "never"}
+                    {expired ? <Badge tone="danger">expired</Badge> : k.expiresAt ? <LocalTime ts={k.expiresAt} format="date" /> : "never"}
                   </td>
                   <td className="py-2 text-right">
                     {confirm === k.id ? (

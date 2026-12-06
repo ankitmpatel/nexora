@@ -6,6 +6,8 @@ import { Activity, Bot, Download, GitBranch, ShieldAlert, ShieldCheck, Workflow,
 import type { Run, RunAuditEvent, RunSpan, RunStep } from "@/db/schema";
 import { Badge, Card, Label, StatusDot, api, cn, duration, formatMs, formatTokens, formatUsd } from "./ui";
 import { OutputView } from "./editor/RunPanel";
+import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
+import { LocalTime } from "@/components/Time";
 
 export interface ChildRun {
   id: string;
@@ -46,8 +48,41 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
     return () => clearInterval(t);
   }, [run.id, run.status]);
 
+  // A paused run: show what it's waiting for.
+  const [approvals, setApprovals] = useState<ApprovalCardData[]>([]);
+  useEffect(() => {
+    if (run.status !== "waiting") return;
+    api<{ approvals: ApprovalCardData[] }>(`/api/approvals?runId=${run.id}&status=pending`).then((r) => setApprovals(r.approvals), () => {});
+  }, [run.id, run.status]);
+  const refresh = () => api<RunTrace>(`/api/runs/${run.id}`).then(setData).catch(() => {});
+
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-6 py-6">
+      {run.status === "waiting" &&
+        approvals.map((a) => (
+          <ApprovalCard
+            key={a.id}
+            approval={a}
+            label={labels[a.nodeId] ?? a.nodeId}
+            onDecided={() => {
+              setApprovals((xs) => xs.filter((x) => x.id !== a.id));
+              void refresh();
+            }}
+          />
+        ))}
+      {run.status === "waiting" && approvals.length === 0 && (
+        <div className="rounded-lg border border-border bg-surface p-3 text-sm text-muted">
+          {run.wakeAt ? (
+            <span>
+              Paused by a Delay step. It continues at <LocalTime ts={run.wakeAt} />.
+            </span>
+          ) : children.some((c) => c.status === "waiting" || c.status === "running") ? (
+            "Waiting for its sub-workflow runs (below) to finish. It continues on its own."
+          ) : (
+            "Paused. It continues on its own when what it waits for is ready."
+          )}
+        </div>
+      )}
       <Summary run={run} parent={parent} subRuns={children} />
       <div className="flex items-center gap-4 border-b border-border text-sm">
         {(
@@ -108,7 +143,7 @@ function Summary({ run, parent, subRuns }: { run: Run; parent: RunTrace["parent"
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Status" hint={new Date(run.startedAt).toLocaleString()}>
+        <Stat label="Status" hint={<LocalTime ts={run.startedAt} />}>
           <span className="flex items-center gap-2 capitalize">
             <StatusDot status={run.status} /> {run.status}
           </span>

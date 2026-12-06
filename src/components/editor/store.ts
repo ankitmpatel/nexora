@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import type { Edge, Node } from "@xyflow/react";
 import type { GraphIssue } from "@/engine/validate";
-import type { RunEvent, StepUsage, WorkflowGraph } from "@/engine/types";
+import type { PendingApproval, RunEvent, StepUsage, WorkflowGraph } from "@/engine/types";
 import { formatTokens, formatUsd } from "@/components/ui";
 
 export interface FlowNodeData extends Record<string, unknown> {
@@ -12,7 +12,7 @@ export interface FlowNodeData extends Record<string, unknown> {
 }
 export type FlowNode = Node<FlowNodeData>;
 
-export type NodeRunStatus = "running" | "succeeded" | "failed";
+export type NodeRunStatus = "running" | "waiting" | "succeeded" | "failed";
 
 export interface LogEntry {
   at: number;
@@ -24,7 +24,12 @@ export interface LogEntry {
 
 export interface RunView {
   runId?: string;
-  status: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  status: "idle" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
+  /** Approval steps a paused run is waiting on. */
+  approvals?: PendingApproval[];
+  /** While waiting: sub-runs it waits for, and when a long Delay ends. */
+  subruns?: string[];
+  wakeAt?: number | null;
   nodeStatus: Record<string, NodeRunStatus>;
   outputs: Record<string, unknown>;
   errors: Record<string, string>;
@@ -81,6 +86,7 @@ export interface Lookups {
   knowledgeBases: { id: string; name: string }[];
   workflows: { id: string; name: string; agentId: string }[];
   mcpServers: { id: string; name: string; enabled: boolean; tools: string[]; lastError: string | null }[];
+  emailAccounts: { id: string; name: string; user: string }[];
 }
 
 interface EditorState {
@@ -117,7 +123,7 @@ export const useEditor = create<EditorState>((set) => ({
   saving: false,
   issues: [],
   run: emptyRun(),
-  lookups: { knowledgeBases: [], workflows: [], mcpServers: [] },
+  lookups: { knowledgeBases: [], workflows: [], mcpServers: [], emailAccounts: [] },
 
   init: (meta, graph, issues) =>
     set({
@@ -148,8 +154,9 @@ export const useEditor = create<EditorState>((set) => ({
       const r: RunView = { ...s.run, log: [...s.run.log] };
       switch (e.type) {
         case "run_started":
+          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : "Run started" });
           r.status = "running";
-          r.log.push({ at: e.at, kind: "info", text: "Run started" });
+          r.approvals = undefined;
           break;
         case "node_started":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
@@ -195,7 +202,22 @@ export const useEditor = create<EditorState>((set) => ({
         case "tool_finished":
           r.log.push({ at: e.at, kind: "tool", nodeId: e.nodeId, text: `← ${e.tool}`, detail: e.output });
           break;
+        case "node_waiting":
+          r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "waiting" };
+          r.log.push({ at: e.at, kind: "warn", nodeId: e.nodeId, text: e.message ? `waiting: ${e.message.split("\n")[0].slice(0, 120)}` : "waiting" });
+          break;
+        case "run_waiting":
+          r.status = "waiting";
+          r.approvals = e.approvals;
+          r.subruns = e.subruns;
+          r.wakeAt = e.wakeAt;
+          if (e.usage) r.total = e.usage;
+          r.log.push({ at: e.at, kind: "warn", text: `Paused: waiting for ${waitSummary(e)}` });
+          break;
         case "run_finished":
+          r.approvals = undefined;
+          r.subruns = undefined;
+          r.wakeAt = undefined;
           r.status = e.status;
           r.output = e.output;
           r.error = e.error;
@@ -221,4 +243,18 @@ export function toGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
     })),
     edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null, targetHandle: e.targetHandle ?? null })),
   };
+}
+
+/** "an approval and 2 sub-runs", for the run log. */
+function waitSummary(e: { approvals: PendingApproval[]; subruns?: string[]; wakeAt?: number | null }): string {
+  const n = (k: number, one: string, many: string) => (k === 1 ? one : `${k} ${many}`);
+  const approvals = e.approvals.filter((a) => a.kind !== "question").length;
+  const questions = e.approvals.length - approvals;
+  const parts = [
+    approvals && n(approvals, "an approval", "approvals"),
+    questions && n(questions, "an answer", "answers"),
+    e.subruns?.length && n(e.subruns.length, "a sub-workflow run", "sub-workflow runs"),
+    e.wakeAt && `a delay until ${new Date(e.wakeAt).toLocaleString()}`,
+  ].filter(Boolean) as string[];
+  return parts.length ? parts.join(", ") : "something to finish";
 }

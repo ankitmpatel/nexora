@@ -1,13 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Badge, Button, Card, Input, Label, Select, api } from "./ui";
+import { Badge, Button, Card, Input, Label, Select, api, cn } from "./ui";
 import { ModelPicker } from "./ModelPicker";
 import { loadModelCatalog, useModelCatalog } from "./useModelCatalog";
 import { ProviderCard, type PublicSettings } from "./settings/ProviderCard";
+import { EmailAccounts } from "./settings/EmailAccounts";
+import type { PublicEmailAccount } from "@/lib/emailAccounts";
 import { EMBEDDING_PROVIDERS, EMBEDDING_SUGGESTIONS, type EmbeddingProviderId, type ModelCatalog } from "@/lib/llm/models";
 
 const EMBEDDING_KEYS = ["embedding_provider", "embedding_model", "embedding_api_key", "embedding_base_url"];
+const INTEGRATION_KEYS = ["search_provider", "search_api_key", "search_base_url"];
+/** Secrets are never sent back: their inputs start empty, and empty means "keep". */
+const BLANK_KEYS = ["embedding_api_key", "search_api_key"];
 
 function DefaultModelCard({ catalog, onSave }: { catalog: ModelCatalog; onSave: (patch: Record<string, string>) => Promise<void> }) {
   const [draft, setDraft] = useState<{ provider: string; model: string } | null>(null);
@@ -43,13 +48,13 @@ function DefaultModelCard({ catalog, onSave }: { catalog: ModelCatalog; onSave: 
   );
 }
 
-export function SettingsForm({ initial, initialCatalog }: { initial: PublicSettings; initialCatalog: ModelCatalog }) {
+export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initial: PublicSettings; initialCatalog: ModelCatalog; /** Admins only. */ emailAccounts?: PublicEmailAccount[] }) {
   const catalog = useModelCatalog(initialCatalog) ?? initialCatalog;
   const [settings, setSettings] = useState(initial);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
 
-  const val = (k: string) => (k in edits ? edits[k] : k === "embedding_api_key" ? "" : (settings[k]?.value ?? ""));
+  const val = (k: string) => (k in edits ? edits[k] : BLANK_KEYS.includes(k) ? "" : (settings[k]?.value ?? ""));
   const set = (k: string, v: string) => setEdits((e) => ({ ...e, [k]: v }));
 
   /** Save some settings; drops just those keys from the pending edits. */
@@ -64,6 +69,32 @@ export function SettingsForm({ initial, initialCatalog }: { initial: PublicSetti
     await save(embPending);
     setMsg("Saved");
     setTimeout(() => setMsg(""), 1500);
+  };
+
+  const intPending = Object.fromEntries(Object.entries(edits).filter(([k]) => INTEGRATION_KEYS.includes(k)));
+  const [intMsg, setIntMsg] = useState("");
+  const saveIntegrations = async () => {
+    try {
+      await save(intPending);
+      setIntMsg("Saved");
+    } catch (e) {
+      setIntMsg((e as Error).message);
+    }
+    setTimeout(() => setIntMsg(""), 2500);
+  };
+  const searchProvider = val("search_provider");
+  const [searchTest, setSearchTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const testSearch = async () => {
+    setSearchTest({ ok: true, text: "Searching…" });
+    try {
+      const r = await api<{ ok: boolean; count?: number; first?: string | null; error?: string }>("/api/settings/search-test", {
+        method: "POST",
+        json: { search_provider: searchProvider, search_api_key: val("search_api_key"), search_base_url: val("search_base_url") },
+      });
+      setSearchTest(r.ok ? { ok: true, text: `Works: ${r.count} result${r.count === 1 ? "" : "s"}${r.first ? `, first: "${r.first}"` : ""}.` } : { ok: false, text: r.error ?? "Failed" });
+    } catch (e) {
+      setSearchTest({ ok: false, text: (e as Error).message });
+    }
   };
 
   const status = (k: string) =>
@@ -177,6 +208,57 @@ export function SettingsForm({ initial, initialCatalog }: { initial: PublicSetti
             </Button>
             {msg && <span className="text-sm text-success">{msg}</span>}
           </div>
+        </Card>
+      </section>
+
+      <section className="space-y-4" id="integrations">
+        <div>
+          <h2 className="text-base font-semibold">Integrations</h2>
+          <p className="text-sm text-muted">Web search for the Web search node and agent tool, and the mailboxes &quot;Email received&quot; triggers read.</p>
+        </div>
+        <Card className="space-y-4 p-4">
+          <div className="text-sm font-medium">Web search</div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Provider</Label>
+              <Select value={searchProvider} onChange={(e) => set("search_provider", e.target.value)}>
+                <option value="">Not set up</option>
+                <option value="tavily">Tavily</option>
+                <option value="brave">Brave Search</option>
+                <option value="searxng">SearXNG (self-hosted)</option>
+              </Select>
+            </div>
+            {searchProvider === "searxng" ? (
+              <div>
+                <Label>SearXNG URL</Label>
+                <Input placeholder="http://localhost:8888" value={val("search_base_url")} onChange={(e) => set("search_base_url", e.target.value)} />
+                <p className="mt-1 text-[11px] text-muted">Enable the json format in its settings.yml.</p>
+              </div>
+            ) : searchProvider ? (
+              <div>
+                <Label hint={status("search_api_key")}>API key</Label>
+                <Input type="password" autoComplete="off" placeholder={settings.search_api_key?.isSet ? "•••••• (leave empty to keep)" : "API key"} value={val("search_api_key")} onChange={(e) => set("search_api_key", e.target.value)} />
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <Button variant="primary" size="sm" onClick={saveIntegrations} disabled={!Object.keys(intPending).length}>
+              Save web search
+            </Button>
+            <Button size="sm" onClick={testSearch} disabled={!searchProvider}>
+              Test search
+            </Button>
+            {intMsg && <span className={cn("text-sm", intMsg === "Saved" ? "text-success" : "text-danger")}>{intMsg}</span>}
+            {!intMsg && searchTest && <span className={cn("min-w-0 truncate text-xs", searchTest.ok ? "text-success" : "text-danger")} title={searchTest.text}>{searchTest.text}</span>}
+          </div>
+        </Card>
+        <Card className="space-y-3 p-4">
+          <div>
+            <div className="text-sm font-medium">Email accounts (IMAP)</div>
+            <p className="text-xs text-muted">Each Email received trigger picks one of these.</p>
+          </div>
+          {emailAccounts ? <EmailAccounts initial={emailAccounts} /> : <p className="text-xs text-muted">Only admins can manage email accounts.</p>}
         </Card>
       </section>
     </div>

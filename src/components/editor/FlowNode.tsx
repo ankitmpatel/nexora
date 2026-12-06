@@ -1,9 +1,9 @@
 "use client";
 
-import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, CheckCircle2, Loader2, StickyNote, XCircle } from "lucide-react";
-import { NODE_META_MAP } from "@/engine/nodes/meta";
+import { memo, useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
+import { AlertTriangle, CheckCircle2, Hourglass, Loader2, StickyNote, XCircle } from "lucide-react";
+import { NODE_META_MAP, isBranching, nodeOutputs } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { cn, formatUsd } from "@/components/ui";
 import { useEditor, type FlowNode as FlowNodeType } from "./store";
@@ -16,11 +16,21 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
   const duration = useEditor((s) => s.run.durations[id]);
   const warningCount = useEditor((s) => s.run.warnings[id]?.length ?? 0);
   const usage = useEditor((s) => s.run.usage[id]);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const live = meta ? nodeOutputs(type, data.config) : [];
+  // Connections from an output that no longer exists (a Switch case was renamed or removed) keep a
+  // struck-through handle, so they stay visible and can be deleted or reconnected.
+  const usedHandles = useEditor((s) => s.edges.filter((e) => e.source === id && e.sourceHandle).map((e) => e.sourceHandle!).join("\u0000"));
+  const stale = meta?.outputsFor ? [...new Set(usedHandles.split("\u0000"))].filter((h) => h && !live.includes(h)) : [];
+  const outputs = [...live, ...stale];
+  const handleKey = outputs.join("\u0000");
+  // Switch outputs follow its cases: tell React Flow when the handles change so edges attach correctly.
+  useEffect(() => updateNodeInternals(id), [id, handleKey, updateNodeInternals]);
   if (!meta) return <div className="rounded border border-danger bg-surface p-2 text-xs text-danger">Unknown node: {type}</div>;
 
   const summary = meta.summary?.(data.config ?? {}) ?? "";
   const notes = String(data.config?.notes ?? "").trim();
-  const multiOut = meta.outputs.length > 1;
+  const multiOut = isBranching(type, data.config);
 
   return (
     <div
@@ -30,6 +40,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         status === "running" && "node-running border-accent",
         status === "succeeded" && "border-success/70",
         status === "failed" && "border-danger",
+        status === "waiting" && "border-warning",
       )}
     >
       {meta.inputs.map((h) => (
@@ -59,6 +70,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
           </span>
         )}
         {status === "failed" && <XCircle size={13} className="text-danger" />}
+        {status === "waiting" && <Hourglass size={13} className="animate-pulse text-warning" aria-label="Waiting for approval" />}
         {!status && issue && <AlertTriangle size={13} className={issue.level === "error" ? "text-danger" : "text-warning"} aria-label={issue.message} />}
       </div>
 
@@ -74,14 +86,16 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         {tokens ? <div className="mt-1 line-clamp-3 text-[11px] leading-snug text-fg/80">{tokens}</div> : null}
         {multiOut && (
           <div className="mt-1.5 flex flex-col items-end gap-2.5 pb-0.5">
-            {meta.outputs.map((h) => (
+            {outputs.map((h) => (
               <div key={h} className="relative pr-1 text-[10px] font-medium text-muted">
-                {h}
+                <span className={cn("block max-w-[180px] truncate", stale.includes(h) && "text-danger line-through")} title={stale.includes(h) ? `"${h}" is no longer a case. Delete or reconnect this connection.` : h}>
+                  {h === "out" ? "success" : h}
+                </span>
                 <Handle
                   type="source"
                   position={Position.Right}
                   id={h}
-                  style={{ top: "50%", right: -14, background: h === "true" ? "var(--success)" : h === "false" ? "var(--danger)" : undefined }}
+                  style={{ top: "50%", right: -14, background: h === "true" || h === "approved" ? "var(--success)" : h === "false" || h === "error" || h === "rejected" ? "var(--danger)" : undefined }}
                 />
               </div>
             ))}
@@ -89,7 +103,7 @@ function FlowNodeImpl({ id, type, data, selected }: NodeProps<FlowNodeType>) {
         )}
       </div>
 
-      {!multiOut && meta.outputs.map((h) => <Handle key={h} type="source" position={Position.Right} id={h} />)}
+      {!multiOut && outputs.map((h) => <Handle key={h} type="source" position={Position.Right} id={h} />)}
     </div>
   );
 }

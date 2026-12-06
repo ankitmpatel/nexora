@@ -5,6 +5,8 @@ export interface HttpRequestOptions {
   body?: unknown;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** "manual": don't follow redirects (a 3xx comes back as the response). Default: follow. */
+  redirect?: RequestRedirect;
 }
 
 export interface HttpResponse {
@@ -37,7 +39,7 @@ export async function httpRequest(opts: HttpRequestOptions): Promise<HttpRespons
 
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 30000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
-  const res = await fetch(url, { method: opts.method, headers, body, signal });
+  const res = await fetch(url, { method: opts.method, headers, body, signal, ...(opts.redirect ? { redirect: opts.redirect } : {}) });
   const text = await res.text();
   let parsed: unknown = text;
   // Some APIs (e.g. wttr.in) send JSON labelled text/plain; parse anything that is clearly a JSON object or array.

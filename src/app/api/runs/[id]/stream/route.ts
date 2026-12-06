@@ -1,4 +1,6 @@
 import type { NextRequest } from "next/server";
+import { and, eq, inArray } from "drizzle-orm";
+import { db, schema } from "@/db/client";
 import { subscribe } from "@/engine/bus";
 import { getRun } from "@/lib/repo";
 import type { RunEvent, StepUsage } from "@/engine/types";
@@ -50,7 +52,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/st
       const send = (e: RunEvent) => {
         if (closed) return;
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
-        if (e.type === "run_finished") close();
+        if (e.type === "run_finished" || e.type === "run_waiting") close();
       };
       const close = () => {
         if (closed) return;
@@ -70,6 +72,21 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/runs/[id]/st
             const usage = storedUsage(s);
             if (s.status === "succeeded") send({ type: "node_finished", nodeId: s.nodeId, stepId: s.id, output: s.output, at: s.finishedAt ?? s.startedAt, durationMs: (s.finishedAt ?? s.startedAt) - s.startedAt, ...(usage ? { usage } : {}) });
             if (s.status === "failed") send({ type: "node_failed", nodeId: s.nodeId, stepId: s.id, error: s.error ?? "", at: s.finishedAt ?? s.startedAt, ...(usage ? { usage } : {}) });
+            if (s.status === "waiting") send({ type: "node_waiting", nodeId: s.nodeId, stepId: s.id, message: "", at: s.startedAt });
+          }
+          if (run.status === "waiting") {
+            // Paused (it survives restarts: the state is in checkpoints.db).
+            const pending = db.select().from(schema.approvals).where(and(eq(schema.approvals.runId, id), eq(schema.approvals.status, "pending"))).all();
+            const subruns = db.select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.parentRunId, id), inArray(schema.runs.status, ["waiting", "running"]))).all().map((r) => r.id);
+            send({
+              type: "run_waiting",
+              approvals: pending.map((a) => ({ id: a.id, kind: a.kind, nodeId: a.nodeId, message: a.message, expiresAt: a.expiresAt })),
+              subruns,
+              wakeAt: run.wakeAt,
+              at: Date.now(),
+              usage: storedUsage(run),
+            });
+            return;
           }
           const status = run.status === "running" || run.status === "queued" ? "failed" : run.status;
           send({ type: "run_finished", status, output: run.output, error: run.error ?? (run.status === "running" ? "Run was interrupted (server restarted)" : undefined), at: run.finishedAt ?? Date.now(), usage: storedUsage(run) });

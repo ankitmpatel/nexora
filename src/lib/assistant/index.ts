@@ -94,7 +94,13 @@ function fieldLine(f: FieldDef): string {
 /** The node catalog, generated from the same metadata the editor uses so it can't drift. */
 export function nodeCatalog(): string {
   return NODE_METAS.map((m) => {
-    const ports = m.outputs.length > 1 ? `outputs: ${m.outputs.join(", ")} (connect each with handle)` : m.outputs.length ? "" : "no outputs (end of a path)";
+    const ports = m.outputsHint
+      ? `outputs: ${m.outputsHint}`
+      : m.outputs.length > 1
+        ? `outputs: ${m.outputs.join(", ")} (connect each with handle)`
+        : m.outputs.length
+          ? ""
+          : "no outputs (end of a path)";
     return [`- ${m.type} — ${m.label}: ${m.description}${ports ? ` [${ports}]` : ""}`, `    output: ${m.outputHint ?? "-"}`, ...m.fields.map(fieldLine)].join("\n");
   }).join("\n");
 }
@@ -104,7 +110,7 @@ function lookupsText(l: AssistantLookups): string {
   const mcp = l.mcpServers.length
     ? l.mcpServers.map((s) => `"${s.name}" (${s.id})${s.tools.length ? ` tools: ${s.tools.slice(0, 30).join(", ")}${s.tools.length > 30 ? ", …" : ""}` : ""}`).join("; ")
     : "none";
-  return `Knowledge bases: ${list(l.knowledgeBases)}\nOther workflows (for call_workflow): ${list(l.workflows)}\nMCP servers: ${mcp}`;
+  return `Knowledge bases: ${list(l.knowledgeBases)}\nOther workflows (for call_workflow, run_workflow, for_each): ${list(l.workflows)}\nMCP servers: ${mcp}\nEmail accounts (for the email trigger): ${list(l.emailAccounts ?? [])}`;
 }
 
 export function systemPrompt(draft: Draft, lookups: AssistantLookups): string {
@@ -113,6 +119,8 @@ export function systemPrompt(draft: Draft, lookups: AssistantLookups): string {
 How workflows work
 - Nodes run left to right from the single trigger. A node runs after the nodes connected into it. Several outgoing connections run in parallel. A merge node joins parallel branches.
 - A condition node routes to its "true" or "false" output; connect each branch with handle "true" or "false". Loops are allowed but need a condition to exit.
+- A switch node has one output per line of its cases plus "default"; set its cases first, then connect each branch with handle = the case text. Use switch for three or more branches.
+- To process a list, use for_each with a separate workflow that handles one item (it receives { item, index, total }); run_workflow runs another workflow once as a step.
 - Paths end at output nodes. The output node's value becomes the workflow result.
 - Text fields are templates: {{input.x}} is the run input (the trigger's sample input shows its shape), {{prev}} is the output of the node directly before, {{prev.text}} a field of it, {{nodes.<node_id>.<field>}} the output of any earlier node, {{vars.name}} a variable set by set_variable, {{run.id}} and {{run.sessionId}}. A field that is only one placeholder keeps the raw value (object, number); otherwise values are converted to text. Placeholders are plain paths only: no JavaScript inside {{ }} (no ?., ??, ||, function calls); put logic in a transform (Code) node.
 - Code (transform node, condition/set_variable expressions) is sandboxed JavaScript with input, prev, nodes and vars in scope. Transform code is a function body that must return a value, and its output is exactly that value: if it returns a string, reference it as {{nodes.<id>}} (there is no .text); return an object to expose named fields. nodes.<id> is undefined for a node that didn't run (e.g. on the other branch of a condition), so use optional chaining: nodes.a?.text ?? nodes.b?.text.
@@ -122,7 +130,7 @@ How workflows work
 
 Node types and their config fields
 ${nodeCatalog()}
-Every node also accepts: notes (text shown on the canvas, explain the node's purpose for the user) and, except the trigger, continueOnError (boolean).
+Every node also accepts: notes (text shown on the canvas, explain the node's purpose for the user) and, except the trigger, onError ("fail" | "continue" | "route": route adds an "error" output, connect it with handle "error" and the normal path with the node's usual handle, "out" for most nodes), retries (0–5) and retryDelayMs.
 
 Available resources
 ${lookupsText(lookups)}

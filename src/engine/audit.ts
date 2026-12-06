@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
 
@@ -46,6 +46,17 @@ export class AuditLog {
     this.head = genesis(runId);
   }
 
+  /** Continue a run's chain after it was paused (Approval step): picks up from its last event. */
+  static resume(runId: string): AuditLog {
+    const log = new AuditLog(runId);
+    const last = db.select({ seq: schema.runAudit.seq, hash: schema.runAudit.hash }).from(schema.runAudit).where(eq(schema.runAudit.runId, runId)).orderBy(desc(schema.runAudit.seq)).limit(1).get();
+    if (last) {
+      log.seq = last.seq;
+      log.head = last.hash;
+    }
+    return log;
+  }
+
   get lastHash() {
     return this.head;
   }
@@ -86,6 +97,6 @@ export function verifyAudit(runId: string): AuditVerification {
     prev = e.hash;
   }
   if (run?.auditHash && run.auditHash !== prev) return { ok: false, events: events.length, brokenAt: "end", reason: "Events after the last one were removed" };
-  if (!run?.auditHash && run && run.status !== "running") return { ok: false, events: events.length, brokenAt: "end", reason: "The run has no closing audit hash" };
+  if (!run?.auditHash && run && run.status !== "running" && run.status !== "queued") return { ok: false, events: events.length, brokenAt: "end", reason: "The run has no closing audit hash" };
   return { ok: true, events: events.length };
 }

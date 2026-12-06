@@ -13,16 +13,21 @@ export const SETTING_KEYS = [
   "embedding_base_url",
   "default_provider",
   "default_model",
+  // Integrations: web search for the web_search tool/node. (Email accounts have their own table.)
+  "search_provider",
+  "search_api_key",
+  "search_base_url",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key", "embedding_api_key"];
+export const SECRET_KEYS: SettingKey[] = ["anthropic_api_key", "openai_api_key", "embedding_api_key", "search_api_key"];
 
 const ENV_FALLBACK: Partial<Record<SettingKey, string>> = {
   anthropic_api_key: "ANTHROPIC_API_KEY",
   openai_api_key: "OPENAI_API_KEY",
   openai_base_url: "OPENAI_BASE_URL",
   ollama_base_url: "OLLAMA_BASE_URL",
+  search_api_key: "SEARCH_API_KEY",
 };
 
 const DEFAULTS: Partial<Record<SettingKey, string>> = {

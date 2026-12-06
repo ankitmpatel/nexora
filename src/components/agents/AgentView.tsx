@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import { Copy, GraduationCap, MessageSquare, Plus, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Copy, Database, GraduationCap, Mail, MessageSquare, Plus, Rss, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
 import type { Agent, Session } from "@/db/schema";
-import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn } from "@/components/ui";
 import { PageHeader } from "@/components/PageHeader";
 import { ModelPicker } from "@/components/ModelPicker";
 import { AI_PLACEHOLDER_NAME, queueAssistantPrompt } from "@/components/editor/assistantHandoff";
+import { TimeAgo } from "@/components/Time";
 
 interface WorkflowRow {
   id: string;
@@ -22,10 +23,10 @@ interface WorkflowRow {
   triggerMode: string;
 }
 
-const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock };
+const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock, poll: Rss, email: Mail };
 
 export function AgentView({ agent, workflows, sessions }: { agent: Agent; workflows: WorkflowRow[]; sessions: Session[] }) {
-  const [tab, setTab] = useState<"workflows" | "sessions" | "settings">("workflows");
+  const [tab, setTab] = useState<"workflows" | "sessions" | "data" | "settings">("workflows");
   return (
     <>
       <PageHeader
@@ -34,26 +35,27 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
         description={agent.description || undefined}
         actions={
           <div className="flex gap-2">
-            <TourButton agentId={agent.id} />
+            <ExamplesButton agentId={agent.id} />
             <NewWorkflowButton agentId={agent.id} />
           </div>
         }
       />
       <div className="mx-auto max-w-6xl px-6">
         <div className="flex gap-4 border-b border-border">
-          {(["workflows", "sessions", "settings"] as const).map((t) => (
+          {(["workflows", "sessions", "data", "settings"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
               className={cn("-mb-px border-b-2 py-2.5 text-sm font-medium capitalize", tab === t ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}
             >
-              {t === "sessions" ? `Memory sessions (${sessions.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t}
+              {t === "sessions" ? `Memory sessions (${sessions.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t === "data" ? "Stored data" : t}
             </button>
           ))}
         </div>
         <div className="py-6">
           {tab === "workflows" && <WorkflowList agentId={agent.id} workflows={workflows} />}
           {tab === "sessions" && <SessionList agentId={agent.id} sessions={sessions} />}
+          {tab === "data" && <StoredData agentId={agent.id} />}
           {tab === "settings" && <AgentSettings agent={agent} />}
         </div>
       </div>
@@ -89,7 +91,9 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <span className="inline-flex items-center gap-1">
                 <StatusDot status={wf.lastRunStatus} /> {wf.runCount} runs
               </span>
-              <span className="ml-auto" suppressHydrationWarning>{timeAgo(wf.updatedAt)}</span>
+              <span className="ml-auto">
+                <TimeAgo ts={wf.updatedAt} />
+              </span>
               <button onClick={() => duplicate(wf)} className="rounded p-1 opacity-0 hover:bg-surface-2 group-hover:opacity-100" title="Duplicate">
                 <Copy size={13} />
               </button>
@@ -101,14 +105,20 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
   );
 }
 
-/** Adds the "Support triage — guided tour" example: a workflow using nearly every node type, with notes. */
-function TourButton({ agentId }: { agentId: string }) {
+const EXAMPLES = {
+  "support-tour": { label: "Support triage: guided tour", hint: "A support desk that uses almost every node type, with notes on each node" },
+  "order-digest": { label: "Order digest: For each, Switch, Send email", hint: "Loops over orders, routes each by status, and emails a digest" },
+} as const;
+
+/** Adds a ready-made example workflow (with notes on each node) and opens it. */
+function ExamplesButton({ agentId }: { agentId: string }) {
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const add = async () => {
+  const add = async (example: keyof typeof EXAMPLES) => {
     setBusy(true);
     try {
-      const { workflowId } = await api<{ workflowId: string }>(`/api/agents/${agentId}/examples`, { method: "POST", json: { example: "support-tour" } });
+      const { workflowId } = await api<{ workflowId: string }>(`/api/agents/${agentId}/examples`, { method: "POST", json: { example } });
       router.push(`/workflows/${workflowId}`);
     } catch (e) {
       alert((e as Error).message);
@@ -116,9 +126,21 @@ function TourButton({ agentId }: { agentId: string }) {
     }
   };
   return (
-    <Button onClick={add} disabled={busy} title="Adds a support-desk workflow that uses almost every node type, with notes on each node">
-      <GraduationCap size={14} /> {busy ? "Adding…" : "Add guided tour"}
-    </Button>
+    <div className="relative">
+      <Button onClick={() => setOpen((o) => !o)} disabled={busy} aria-expanded={open}>
+        <GraduationCap size={14} /> {busy ? "Adding…" : "Add example"}
+      </Button>
+      {open && !busy && (
+        <div className="absolute right-0 z-20 mt-1 w-80 rounded-lg border border-border bg-surface p-1 shadow-lg">
+          {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((k) => (
+            <button key={k} onClick={() => add(k)} className="block w-full rounded-md px-3 py-2 text-left hover:bg-bg">
+              <div className="text-sm font-medium">{EXAMPLES[k].label}</div>
+              <div className="text-xs text-muted">{EXAMPLES[k].hint}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -226,6 +248,78 @@ function NewWorkflowButton({ agentId }: { agentId: string }) {
   );
 }
 
+interface StoreEntry {
+  scope: string;
+  scopeLabel: string;
+  key: string;
+  value: unknown;
+  updatedAt: number;
+  expiresAt: number | null;
+}
+
+/** Values saved by Data store nodes and the agent's store_* tools. */
+function StoredData({ agentId }: { agentId: string }) {
+  const [entries, setEntries] = useState<StoreEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    api<{ entries: StoreEntry[] }>(`/api/agents/${agentId}/store`).then(
+      (r) => setEntries(r.entries),
+      (e) => setError((e as Error).message),
+    );
+  }, [agentId, version]);
+  const remove = async (scope: string, key?: string) => {
+    await api(`/api/agents/${agentId}/store`, { method: "DELETE", json: { scope, key } });
+    setVersion((v) => v + 1);
+  };
+
+  if (error) return <p className="text-sm text-danger">{error}</p>;
+  if (!entries) return <p className="text-sm text-muted">Loading…</p>;
+  if (!entries.length)
+    return (
+      <EmptyState icon={<Database size={22} />} title="Nothing stored yet">
+        Data store nodes and the agent&apos;s data store tools save values here. They last between runs.
+      </EmptyState>
+    );
+  const groups = [...new Set(entries.map((e) => e.scope))];
+  return (
+    <div className="space-y-4">
+      {groups.map((scope) => {
+        const rows = entries.filter((e) => e.scope === scope);
+        return (
+          <Card key={scope}>
+            <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+              <Database size={14} className="text-muted" />
+              <span className="text-sm font-medium">{rows[0].scopeLabel}</span>
+              <Badge>{rows.length}</Badge>
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => remove(scope)}>
+                Clear all
+              </Button>
+            </div>
+            {rows.map((e, i) => (
+              <div key={e.key} className={cn("flex items-start gap-3 px-4 py-2", i && "border-t border-border")}>
+                <span className="w-56 shrink-0 truncate font-mono text-xs" title={e.key}>
+                  {e.key}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={JSON.stringify(e.value)}>
+                  {JSON.stringify(e.value)}
+                </span>
+                <span className="shrink-0 text-xs text-muted">
+                  <TimeAgo ts={e.updatedAt} />
+                  {e.expiresAt ? " · expires" : ""}
+                </span>
+                <button onClick={() => remove(scope, e.key)} className="shrink-0 text-muted hover:text-danger" aria-label={`Delete ${e.key}`}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
 function SessionList({ agentId, sessions }: { agentId: string; sessions: Session[] }) {
   const router = useRouter();
   const [viewing, setViewing] = useState<string | null>(null);
@@ -258,7 +352,9 @@ function SessionList({ agentId, sessions }: { agentId: string; sessions: Session
             <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent-ink">
               {key(s)}
             </button>
-            <span className="ml-auto text-xs text-muted" suppressHydrationWarning>last used {timeAgo(s.lastUsedAt)}</span>
+            <span className="ml-auto text-xs text-muted">
+              last used <TimeAgo ts={s.lastUsedAt} />
+            </span>
             <Button size="sm" variant="ghost" onClick={() => open(key(s))}>
               View memory
             </Button>

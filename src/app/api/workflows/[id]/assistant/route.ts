@@ -5,6 +5,7 @@ import { readJson, route } from "@/lib/api";
 import { getAgent, getWorkflow } from "@/lib/repo";
 import { listKnowledgeBases } from "@/lib/rag/kb";
 import { listMcpServers } from "@/lib/mcp";
+import { listEmailAccounts } from "@/lib/emailAccounts";
 import { runAssistant, type AssistantEvent } from "@/lib/assistant";
 import type { ProviderId } from "@/engine/types";
 import { getSetting } from "@/lib/settings";
@@ -77,6 +78,7 @@ export const POST = route(async (req: NextRequest, ctx: Ctx) => {
     mcpServers: listMcpServers()
       .filter((s) => s.enabled)
       .map((s) => ({ id: s.id, name: s.name, tools: (s.tools ?? []).map((t) => t.name) })),
+    emailAccounts: listEmailAccounts().map((a) => ({ id: a.id, name: a.name })),
   };
 
   const encoder = new TextEncoder();

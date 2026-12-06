@@ -3,9 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronRight, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
-import { Badge, Button, Card, Input, Label, Toggle, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Toggle, api, cn } from "@/components/ui";
 import { setModelCatalog } from "@/components/useModelCatalog";
 import { credentialProblem, type CatalogModel, type ModelCatalog, type ModelPrice, type ModelUsage, type ProviderStatus } from "@/lib/llm/models";
+import { TimeAgo } from "@/components/Time";
 
 export type PublicSettings = Record<string, { value: string; isSet: boolean; fromEnv: boolean }>;
 
@@ -275,7 +276,12 @@ export function ProviderCard({
             </div>
             <div className="text-xs text-muted">
               {status.host} · {enabledCount} model{enabledCount === 1 ? "" : "s"} enabled
-              {status.checkedAt ? ` · checked ${timeAgo(status.checkedAt)}` : ""}
+              {status.checkedAt ? (
+                <>
+                  {" · checked "}
+                  <TimeAgo ts={status.checkedAt} />
+                </>
+              ) : null}
             </div>
           </div>
           <Toggle checked={status.enabled} onChange={toggleProvider} label={<span className="text-xs text-muted">{status.enabled ? "On" : "Off"}</span>} />

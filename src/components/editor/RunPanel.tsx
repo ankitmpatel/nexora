@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Activity, ChevronDown, ExternalLink, History, Play, ShieldCheck, Square, Wrench } from "lucide-react";
-import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd, timeAgo } from "@/components/ui";
+import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd } from "@/components/ui";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
+import { ApprovalCard } from "@/components/ApprovalCard";
 import { useEditor } from "./store";
+import { LocalTime, TimeAgo } from "@/components/Time";
 
 interface RunRow {
   id: string;
@@ -24,7 +26,20 @@ interface RunRow {
   audited: boolean;
 }
 
-export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (input: unknown, sessionId: string) => void; onCancel: () => void; onLoadRun: (runId: string) => void; onClose: () => void }) {
+export function RunPanel({
+  onRun,
+  onCancel,
+  onLoadRun,
+  onResumed,
+  onClose,
+}: {
+  onRun: (input: unknown, sessionId: string) => void;
+  onCancel: () => void;
+  onLoadRun: (runId: string) => void;
+  /** An approval let the paused run continue: follow it again. */
+  onResumed: (runId: string) => void;
+  onClose: () => void;
+}) {
   const run = useEditor((s) => s.run);
   const nodes = useEditor((s) => s.nodes);
   const workflowId = useEditor((s) => s.meta.id);
@@ -59,7 +74,7 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
     }
   };
 
-  const running = run.status === "running";
+  const running = run.status === "running" || run.status === "waiting";
   const streaming = Object.entries(run.tokens).filter(([id, t]) => t && run.nodeStatus[id] === "running");
 
   return (
@@ -107,7 +122,9 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
               <span className="w-24 text-right text-muted">{r.llmCalls ? `${formatTokens(r.inputTokens + r.outputTokens)} tok` : ""}</span>
               <span className="w-16 text-right">{r.llmCalls ? formatUsd(r.costUsd, r.costIncomplete) : ""}</span>
               <span className="w-12 text-right text-muted">{duration(r.startedAt, r.finishedAt)}</span>
-              <span className="w-16 text-right text-muted" suppressHydrationWarning>{timeAgo(r.startedAt)}</span>
+              <span className="w-16 text-right text-muted">
+                <TimeAgo ts={r.startedAt} />
+              </span>
             </button>
           ))}
         </div>
@@ -164,6 +181,40 @@ export function RunPanel({ onRun, onCancel, onLoadRun, onClose }: { onRun: (inpu
               <p className="text-sm text-muted">—</p>
             ) : run.error ? (
               <pre className="rounded-md bg-danger/10 p-2 font-mono text-[11px] whitespace-pre-wrap text-danger">{run.error}</pre>
+            ) : run.status === "waiting" ? (
+              <div className="space-y-2">
+                {(run.approvals ?? []).map((a) => (
+                  <ApprovalCard key={a.id} approval={a} label={label(a.nodeId)} compact onDecided={(r) => r.resumed && onResumed(r.runId)} />
+                ))}
+                {(!!run.subruns?.length || !!run.wakeAt) && (
+                  <div className="rounded-lg border border-border bg-bg p-2 text-xs text-muted">
+                    {!!run.subruns?.length && (
+                      <p>
+                        Waiting for {run.subruns.length === 1 ? "a sub-workflow run" : `${run.subruns.length} sub-workflow runs`} to finish:{" "}
+                        {run.subruns.map((id, i) => (
+                          <span key={id}>
+                            {i > 0 && ", "}
+                            <a href={`/runs/${id}`} target="_blank" rel="noreferrer" className="font-mono text-accent-ink hover:underline">
+                              {id.slice(0, 8)}
+                            </a>
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                    {!!run.wakeAt && (
+                      <p>
+                        Continues at <LocalTime ts={run.wakeAt} />.
+                      </p>
+                    )}
+                    <p className="mt-1">
+                      It continues on its own.{" "}
+                      <button onClick={() => run.runId && onResumed(run.runId)} className="text-accent-ink hover:underline">
+                        Check again
+                      </button>
+                    </p>
+                  </div>
+                )}
+              </div>
             ) : running ? (
               <p className="text-sm text-muted">Running…</p>
             ) : (

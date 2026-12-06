@@ -87,3 +87,29 @@ describe("Support triage guided tour", () => {
     expect(a.notifyWorkflowId).toBe(b.notifyWorkflowId);
   });
 });
+
+describe("Order digest example", () => {
+  it("loops over the orders, routes each by status, and finishes without SMTP", async () => {
+    const { createOrderDigest } = await import("@/lib/examples/orderDigest");
+    const { workflowId: digest, handleOrderWorkflowId } = createOrderDigest(agentId);
+    expect(validateGraph(getWorkflow(digest).graph)).toEqual([]);
+    expect(validateGraph(getWorkflow(handleOrderWorkflowId).graph)).toEqual([]);
+    // Adding it again reuses the per-order workflow.
+    expect(createOrderDigest(agentId).handleOrderWorkflowId).toBe(handleOrderWorkflowId);
+
+    const sample = getWorkflow(digest).graph.nodes.find((x) => x.type === "trigger")!.data.config.sampleInput;
+    const r = await runWorkflow({ workflowId: digest, input: sample });
+    expect(r.status).toBe("succeeded");
+    expect(r.output).toBe(
+      [
+        "Orders: 5, to follow up: 1",
+        "",
+        "✅ #1001 Ada: paid 42",
+        "⚠️ #1002 Grace: payment failed (99). Follow up.",
+        "↩️ #1003 Linus: refunded 15",
+        "✅ #1004 Margaret: paid 120",
+        '❓ #1005 Alan: unknown status "on hold"',
+      ].join("\n"),
+    );
+  });
+});

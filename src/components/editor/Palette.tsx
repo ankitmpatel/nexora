@@ -6,7 +6,7 @@ import { NODE_METAS, type NodeCategory } from "@/engine/nodes/meta";
 import { NodeIcon } from "@/components/NodeIcon";
 import { Input } from "@/components/ui";
 
-const ORDER: NodeCategory[] = ["AI", "Core", "Logic", "Integrations", "Memory & RAG"];
+const ORDER: NodeCategory[] = ["AI", "Core", "Logic", "Flow", "Integrations", "Memory & RAG"];
 export const DRAG_MIME = "application/x-nexora-node";
 
 export function Palette({ onAdd, hasTrigger }: { onAdd: (type: string) => void; hasTrigger: boolean }) {
