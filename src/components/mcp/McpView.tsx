@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, HardDrive, KeyRound, Loader2, LogIn, LogOut, Mail, Pencil, Plug, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Input, Label, Modal, Select, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, Select, Textarea, api, cn } from "@/components/ui";
 import type { PublicMcpServer } from "@/lib/mcp";
+import { TimeAgo } from "@/components/Time";
 
 const MASK = "••••••";
 const CALLBACK_PATH = "/api/mcp/oauth/callback";
@@ -381,7 +382,12 @@ function ServerCard({
         <div className="mt-3 border-t border-border pt-2">
           <button className="flex items-center gap-1 text-xs font-medium text-muted hover:text-fg" onClick={() => setOpen((o) => !o)}>
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Tools
-            {s.checkedAt && <span suppressHydrationWarning> · checked {timeAgo(s.checkedAt)}</span>}
+            {s.checkedAt && (
+              <span>
+                {" · checked "}
+                <TimeAgo ts={s.checkedAt} />
+              </span>
+            )}
           </button>
           {open && (
             <ul className="mt-2 space-y-1.5">

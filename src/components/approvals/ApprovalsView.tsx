@@ -5,7 +5,8 @@ import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { ApprovalRow } from "@/engine/approvals";
 import { ApprovalCard } from "@/components/ApprovalCard";
-import { Badge, Card, EmptyState, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Card, EmptyState, api, cn } from "@/components/ui";
+import { TimeAgo } from "@/components/Time";
 
 export function ApprovalsView({ initial }: { initial: ApprovalRow[] }) {
   const [rows, setRows] = useState(initial);
@@ -31,8 +32,8 @@ export function ApprovalsView({ initial }: { initial: ApprovalRow[] }) {
                 <Link href={`/runs/${a.runId}`} className="font-mono hover:text-fg">
                   run {a.runId.slice(0, 8)}
                 </Link>
-                <span className="ml-auto" suppressHydrationWarning>
-                  waiting since {timeAgo(a.createdAt)}
+                <span className="ml-auto">
+                  waiting since <TimeAgo ts={a.createdAt} />
                 </span>
               </div>
               <ApprovalCard approval={a} label={a.nodeId} onDecided={reload} />
@@ -52,9 +53,9 @@ export function ApprovalsView({ initial }: { initial: ApprovalRow[] }) {
                   {a.workflowName}: {a.message.split("\n")[0]}
                   {a.answer && <span className="text-muted"> → {a.answer.split("\n")[0]}</span>}
                 </Link>
-                <span className="shrink-0 text-xs text-muted" suppressHydrationWarning>
+                <span className="shrink-0 text-xs text-muted">
                   {a.decidedBy ? `${a.decidedBy} · ` : ""}
-                  {a.decidedAt ? timeAgo(a.decidedAt) : ""}
+                  <TimeAgo ts={a.decidedAt} empty="" />
                 </span>
               </div>
             ))}

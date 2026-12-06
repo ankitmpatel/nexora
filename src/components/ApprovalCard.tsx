@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, MessageCircleQuestion, Send, ShieldCheck, X } from "lucide-react";
 import { Button, Input, Textarea, api, cn } from "@/components/ui";
+import { LocalTime } from "@/components/Time";
 
 export interface ApprovalCardData {
   id: string;
@@ -90,8 +91,8 @@ export function ApprovalCard({
         {question ? <MessageCircleQuestion size={13} /> : <ShieldCheck size={13} />} {question ? "The agent asks" : "Waiting for approval"}
         {label ? ` · ${label}` : ""}
         {approval.expiresAt && (
-          <span className="ml-auto font-normal text-muted" suppressHydrationWarning>
-            {question ? "closes" : "auto-rejects"} {new Date(approval.expiresAt).toLocaleString()}
+          <span className="ml-auto font-normal text-muted">
+            {question ? "closes" : "auto-rejects"} <LocalTime ts={approval.expiresAt} />
           </span>
         )}
       </div>

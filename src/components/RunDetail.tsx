@@ -7,6 +7,7 @@ import type { Run, RunAuditEvent, RunSpan, RunStep } from "@/db/schema";
 import { Badge, Card, Label, StatusDot, api, cn, duration, formatMs, formatTokens, formatUsd } from "./ui";
 import { OutputView } from "./editor/RunPanel";
 import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
+import { LocalTime } from "@/components/Time";
 
 export interface ChildRun {
   id: string;
@@ -72,7 +73,9 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
       {run.status === "waiting" && approvals.length === 0 && (
         <div className="rounded-lg border border-border bg-surface p-3 text-sm text-muted">
           {run.wakeAt ? (
-            <span suppressHydrationWarning>Paused by a Delay step. It continues at {new Date(run.wakeAt).toLocaleString()}.</span>
+            <span>
+              Paused by a Delay step. It continues at <LocalTime ts={run.wakeAt} />.
+            </span>
           ) : children.some((c) => c.status === "waiting" || c.status === "running") ? (
             "Waiting for its sub-workflow runs (below) to finish. It continues on its own."
           ) : (
@@ -140,7 +143,7 @@ function Summary({ run, parent, subRuns }: { run: Run; parent: RunTrace["parent"
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Status" hint={new Date(run.startedAt).toLocaleString()}>
+        <Stat label="Status" hint={<LocalTime ts={run.startedAt} />}>
           <span className="flex items-center gap-2 capitalize">
             <StatusDot status={run.status} /> {run.status}
           </span>

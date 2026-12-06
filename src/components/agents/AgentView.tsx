@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Copy, Database, GraduationCap, Mail, MessageSquare, Plus, Rss, Sparkles, Trash2, Workflow as WorkflowIcon, Clock, Webhook, Play } from "lucide-react";
 import type { Agent, Session } from "@/db/schema";
-import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Input, Label, Modal, StatusDot, Textarea, api, cn } from "@/components/ui";
 import { PageHeader } from "@/components/PageHeader";
 import { ModelPicker } from "@/components/ModelPicker";
 import { AI_PLACEHOLDER_NAME, queueAssistantPrompt } from "@/components/editor/assistantHandoff";
+import { TimeAgo } from "@/components/Time";
 
 interface WorkflowRow {
   id: string;
@@ -90,7 +91,9 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <span className="inline-flex items-center gap-1">
                 <StatusDot status={wf.lastRunStatus} /> {wf.runCount} runs
               </span>
-              <span className="ml-auto" suppressHydrationWarning>{timeAgo(wf.updatedAt)}</span>
+              <span className="ml-auto">
+                <TimeAgo ts={wf.updatedAt} />
+              </span>
               <button onClick={() => duplicate(wf)} className="rounded p-1 opacity-0 hover:bg-surface-2 group-hover:opacity-100" title="Duplicate">
                 <Copy size={13} />
               </button>
@@ -301,8 +304,8 @@ function StoredData({ agentId }: { agentId: string }) {
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={JSON.stringify(e.value)}>
                   {JSON.stringify(e.value)}
                 </span>
-                <span className="shrink-0 text-xs text-muted" suppressHydrationWarning>
-                  {timeAgo(e.updatedAt)}
+                <span className="shrink-0 text-xs text-muted">
+                  <TimeAgo ts={e.updatedAt} />
                   {e.expiresAt ? " · expires" : ""}
                 </span>
                 <button onClick={() => remove(scope, e.key)} className="shrink-0 text-muted hover:text-danger" aria-label={`Delete ${e.key}`}>
@@ -349,7 +352,9 @@ function SessionList({ agentId, sessions }: { agentId: string; sessions: Session
             <button onClick={() => open(key(s))} className="font-mono text-sm hover:text-accent-ink">
               {key(s)}
             </button>
-            <span className="ml-auto text-xs text-muted" suppressHydrationWarning>last used {timeAgo(s.lastUsedAt)}</span>
+            <span className="ml-auto text-xs text-muted">
+              last used <TimeAgo ts={s.lastUsedAt} />
+            </span>
             <Button size="sm" variant="ghost" onClick={() => open(key(s))}>
               View memory
             </Button>

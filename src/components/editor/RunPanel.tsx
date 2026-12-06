@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Activity, ChevronDown, ExternalLink, History, Play, ShieldCheck, Square, Wrench } from "lucide-react";
-import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd, timeAgo } from "@/components/ui";
+import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd } from "@/components/ui";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { useEditor } from "./store";
+import { LocalTime, TimeAgo } from "@/components/Time";
 
 interface RunRow {
   id: string;
@@ -121,7 +122,9 @@ export function RunPanel({
               <span className="w-24 text-right text-muted">{r.llmCalls ? `${formatTokens(r.inputTokens + r.outputTokens)} tok` : ""}</span>
               <span className="w-16 text-right">{r.llmCalls ? formatUsd(r.costUsd, r.costIncomplete) : ""}</span>
               <span className="w-12 text-right text-muted">{duration(r.startedAt, r.finishedAt)}</span>
-              <span className="w-16 text-right text-muted" suppressHydrationWarning>{timeAgo(r.startedAt)}</span>
+              <span className="w-16 text-right text-muted">
+                <TimeAgo ts={r.startedAt} />
+              </span>
             </button>
           ))}
         </div>
@@ -198,7 +201,11 @@ export function RunPanel({
                         ))}
                       </p>
                     )}
-                    {!!run.wakeAt && <p suppressHydrationWarning>Continues at {new Date(run.wakeAt).toLocaleString()}.</p>}
+                    {!!run.wakeAt && (
+                      <p>
+                        Continues at <LocalTime ts={run.wakeAt} />.
+                      </p>
+                    )}
                     <p className="mt-1">
                       It continues on its own.{" "}
                       <button onClick={() => run.runId && onResumed(run.runId)} className="text-accent-ink hover:underline">

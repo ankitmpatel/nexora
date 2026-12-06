@@ -8,7 +8,8 @@ import { PasswordInput } from "@/components/auth/forms";
 import { ApiKeysCard, type KeyWorkflow } from "./ApiKeysCard";
 import { CopyField } from "./CopyField";
 import type { PublicApiKey } from "@/lib/auth/apiKeys";
-import { Badge, Button, Card, Input, Label, Modal, Select, Toggle, api, timeAgo } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Modal, Select, Toggle, api } from "@/components/ui";
+import { TimeAgo } from "@/components/Time";
 
 type AuthConfig = Record<AuthConfigKey, { value: string; isSet: boolean; fromEnv: boolean }>;
 
@@ -186,7 +187,7 @@ function SessionsCard({ reloadKey }: { reloadKey: number }) {
             <span>{describeAgent(x.userAgent)}</span>
             {x.current && <Badge tone="success">this browser</Badge>}
             <span className="ml-auto text-xs text-muted">
-              active {timeAgo(x.lastSeenAt)} · signed in {timeAgo(x.createdAt)}
+              active <TimeAgo ts={x.lastSeenAt} /> · signed in <TimeAgo ts={x.createdAt} />
             </span>
           </li>
         ))}
@@ -324,7 +325,9 @@ function UsersCard({ me, initial, minLength, emailConfigured }: { me: PublicUser
                   <option value="admin">Admin</option>
                 </Select>
               </td>
-              <td className="py-2 text-xs text-muted">{timeAgo(u.lastLoginAt)}</td>
+              <td className="py-2 text-xs text-muted">
+                <TimeAgo ts={u.lastLoginAt} />
+              </td>
               <td className="py-2">
                 <div className="flex justify-end gap-1">
                   {u.id !== me.id && (
