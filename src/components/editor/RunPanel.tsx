@@ -24,6 +24,8 @@ interface RunRow {
   costIncomplete: boolean;
   traced: boolean;
   audited: boolean;
+  workflowVersion: number | null;
+  isDraft: boolean;
 }
 
 export function RunPanel({
@@ -115,6 +117,9 @@ export function RunPanel({
               <StatusDot status={r.status} />
               <span className="w-16 capitalize">{r.status}</span>
               <Badge>{r.trigger}</Badge>
+              <span className="w-10 font-mono text-muted" title={r.isDraft ? "Ran the unpublished draft" : r.workflowVersion ? `Ran published version ${r.workflowVersion}` : undefined}>
+                {r.isDraft ? "draft" : r.workflowVersion ? `v${r.workflowVersion}` : ""}
+              </span>
               <span className="font-mono text-muted">{r.sessionId}</span>
               <span className="min-w-0 flex-1 truncate text-danger">{r.error}</span>
               {r.traced && <Activity size={11} className="shrink-0 text-accent-ink" aria-label="Traced" />}

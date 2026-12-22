@@ -20,7 +20,7 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
 } from "@xyflow/react";
-import { AlertTriangle, ArrowLeft, Check, Loader2, Play, TerminalSquare } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, History, Loader2, Play, TerminalSquare, Upload } from "lucide-react";
 import { NODE_META_MAP, defaultConfig } from "@/engine/nodes/meta";
 import type { GraphIssue } from "@/engine/validate";
 import type { RunEvent, WorkflowGraph } from "@/engine/types";
@@ -30,12 +30,15 @@ import { Palette, DRAG_MIME } from "./Palette";
 import { ConfigPanel } from "./ConfigPanel";
 import { RunPanel } from "./RunPanel";
 import { ChatDock } from "./ChatDock";
-import { toGraph, useEditor, type FlowNode, type Lookups, type WorkflowMeta } from "./store";
+import { PublishDialog, VersionsDialog, handleChangeError, type EditorView } from "./Versions";
+import { toGraph, useEditor, type DraftState, type FlowNode, type Lookups, type WorkflowMeta } from "./store";
 
 const nodeTypes = Object.fromEntries(Object.keys(NODE_META_MAP).map((t) => [t, FlowNodeComponent]));
 const defaultEdgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 } };
 
-export function WorkflowEditor(props: { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[] }) {
+type EditorProps = { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[]; draft: DraftState };
+
+export function WorkflowEditor(props: EditorProps) {
   return (
     <ReactFlowProvider>
       <EditorInner {...props} />
@@ -55,15 +58,16 @@ function usePrefersDark() {
   return dark;
 }
 
-function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssues }: { meta: WorkflowMeta; agentName: string; graph: WorkflowGraph; issues: GraphIssue[] }) {
+function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssues, draft: initialDraft }: EditorProps) {
   const { screenToFlowPosition, getViewport, fitView } = useReactFlow();
   const dark = usePrefersDark();
   // Initialize the store before the first render (the page keys this component by workflow id).
   useState(() => {
-    useEditor.getState().init(initialMeta, graph, initialIssues);
+    useEditor.getState().init(initialMeta, graph, initialIssues, initialDraft);
     return true;
   });
   const [showRun, setShowRun] = useState(false);
+  const [dialog, setDialog] = useState<"publish" | "versions" | null>(null);
   const eventSource = useRef<EventSource | null>(null);
 
   const nodes = useEditor((s) => s.nodes);
@@ -73,9 +77,11 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
   const saving = useEditor((s) => s.saving);
   const saveError = useEditor((s) => s.saveError);
   const issues = useEditor((s) => s.issues);
+  const draft = useEditor((s) => s.draft);
+  const conflict = useEditor((s) => s.conflict);
   const runStatus = useEditor((s) => s.run.status);
   const runningNodes = useEditor((s) => s.run.nodeStatus);
-  const { setNodes, setEdges, select, setSaveState, setLookups, resetRun, applyRunEvent } = useEditor.getState();
+  const { setNodes, setEdges, select, setSaveState, setLookups, resetRun, applyRunEvent, setDraftState } = useEditor.getState();
 
   useEffect(() => {
     api<Lookups>("/api/meta").then(setLookups).catch(() => {});
@@ -93,26 +99,71 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
   }, [nodesInitialized, fitView]);
 
   // ---- saving ----
-  const save = useCallback(async () => {
+  // Saves go to the draft. Each names the revision it's based on; when someone else saved first the
+  // server refuses it, and autosave stops until the conflict banner is answered.
+  const save = useCallback(async (): Promise<boolean> => {
     const s = useEditor.getState();
-    if (!s.meta.id) return;
+    if (!s.meta.id || s.conflict) return false;
     setSaveState({ saving: true, dirty: false, saveError: undefined });
     try {
-      const res = await api<{ issues: GraphIssue[] }>(`/api/workflows/${s.meta.id}`, {
+      const res = await api<EditorView>(`/api/workflows/${s.meta.id}`, {
         method: "PUT",
-        json: { name: s.meta.name || "Untitled", description: s.meta.description, enabled: s.meta.enabled, recursionLimit: s.meta.recursionLimit, traceEnabled: s.meta.traceEnabled, auditEnabled: s.meta.auditEnabled, graph: toGraph(s.nodes, s.edges) },
+        json: {
+          name: s.meta.name || "Untitled",
+          description: s.meta.description,
+          enabled: s.meta.enabled,
+          recursionLimit: s.meta.recursionLimit,
+          traceEnabled: s.meta.traceEnabled,
+          auditEnabled: s.meta.auditEnabled,
+          graph: toGraph(s.nodes, s.edges),
+          baseRevision: s.draft.draftRevision,
+        },
       });
       setSaveState({ saving: false, issues: res.issues });
+      setDraftState(res.draft);
+      return true;
     } catch (e) {
-      setSaveState({ saving: false, dirty: true, saveError: (e as Error).message });
+      const msg = handleChangeError(e);
+      setSaveState({ saving: false, dirty: true, saveError: msg ?? undefined });
+      return false;
     }
-  }, [setSaveState]);
+  }, [setSaveState, setDraftState]);
 
   useEffect(() => {
-    if (!dirty || saving) return;
+    if (!dirty || saving || conflict) return;
     const t = setTimeout(save, 700);
     return () => clearTimeout(t);
-  }, [dirty, saving, nodes, edges, meta, save]);
+  }, [dirty, saving, conflict, nodes, edges, meta, save]);
+
+  // Warn before leaving with edits the server doesn't have yet.
+  useEffect(() => {
+    const onLeave = (e: BeforeUnloadEvent) => {
+      const s = useEditor.getState();
+      if (s.dirty || s.saving) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, []);
+
+  /** Conflict: replace the canvas with what's saved on the server. */
+  const loadTheirs = async () => {
+    const res = await api<EditorView>(`/api/workflows/${initialMeta.id}`);
+    useEditor.getState().loadGraph(res.graph, res.issues, res.draft);
+  };
+
+  /** Conflict: save this canvas over theirs. */
+  const keepMine = () => {
+    const s = useEditor.getState();
+    if (!s.conflict) return;
+    setDraftState({ ...s.draft, draftRevision: s.conflict.draftRevision });
+    s.setConflict(null);
+    setSaveState({ dirty: true });
+  };
+
+  const openPublish = async () => {
+    if (useEditor.getState().dirty && !(await save())) return;
+    setDialog("publish");
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -232,9 +283,10 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
   const runWorkflow = useCallback(
     async (input: unknown, sessionId: string) => {
       setShowRun(true);
-      if (useEditor.getState().dirty) await save();
+      if (useEditor.getState().dirty && !(await save())) return;
       try {
-        const { runId } = await api<{ runId: string }>(`/api/workflows/${useEditor.getState().meta.id}/run`, { method: "POST", json: { input, sessionId } });
+        // The editor runs what's on the canvas: the draft, when there is one.
+        const { runId } = await api<{ runId: string }>(`/api/workflows/${useEditor.getState().meta.id}/run`, { method: "POST", json: { input, sessionId, draft: true } });
         listen(runId);
       } catch (e) {
         resetRun();
@@ -299,6 +351,15 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
             </>
           )}
         </span>
+        {draft.hasDraft ? (
+          <button onClick={() => setDialog("versions")} className="flex items-center gap-1.5 text-xs text-muted hover:text-fg" title={`Unpublished changes. Triggers, the run API and other workflows run v${draft.version} until you publish.`}>
+            <Badge tone="warning">draft</Badge> v{draft.version} is live
+          </button>
+        ) : (
+          <button onClick={() => setDialog("versions")} title="Triggers, the run API and other workflows run this version">
+            <Badge tone="success">live · v{draft.version}</Badge>
+          </button>
+        )}
         {!meta.enabled && <Badge tone="warning">disabled</Badge>}
         <div className="ml-auto flex items-center gap-2">
           {issues.length > 0 && (
@@ -312,11 +373,39 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
           <Button size="sm" variant={showRun ? "secondary" : "ghost"} onClick={() => setShowRun((v) => !v)}>
             <TerminalSquare size={14} /> Console
           </Button>
-          <Button size="sm" variant="primary" onClick={quickRun} disabled={runStatus === "running" || errorCount > 0}>
-            {runStatus === "running" ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Run
+          <Button size="sm" variant="ghost" onClick={() => setDialog("versions")}>
+            <History size={14} /> Versions
+          </Button>
+          <Button size="sm" variant="primary" onClick={quickRun} disabled={runStatus === "running" || errorCount > 0 || !!conflict} title={draft.hasDraft ? "Runs your unpublished draft" : undefined}>
+            {runStatus === "running" ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} {draft.hasDraft ? "Run draft" : "Run"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void openPublish()}
+            disabled={!(draft.hasDraft || dirty) || errorCount > 0 || !!conflict || saving}
+            title={errorCount > 0 ? "Fix the errors before publishing" : undefined}
+          >
+            <Upload size={13} /> Publish
           </Button>
         </div>
       </header>
+      {conflict && (
+        <div className="flex items-center gap-3 border-b border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+          <AlertTriangle size={14} className="shrink-0 text-warning" />
+          <span className="min-w-0 flex-1">
+            {conflict.message} Your edits here aren&apos;t saved. Load the saved version (your edits are lost), or keep yours (theirs are replaced).
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => void loadTheirs()}>
+            Load saved version
+          </Button>
+          <Button size="sm" variant="ghost" onClick={keepMine}>
+            Keep mine
+          </Button>
+        </div>
+      )}
+      <PublishDialog open={dialog === "publish"} onClose={() => setDialog(null)} />
+      <VersionsDialog open={dialog === "versions"} onClose={() => setDialog(null)} />
 
       <div className="flex min-h-0 flex-1">
         <Palette onAdd={(t) => addNode(t)} hasTrigger={hasTrigger} />

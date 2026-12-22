@@ -122,6 +122,9 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
   );
 }
 
+/** What api() throws for a non-2xx response. */
+export type ApiError = Error & { status?: number; details?: unknown };
+
 export async function api<T = unknown>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -135,7 +138,8 @@ export async function api<T = unknown>(url: string, init?: RequestInit & { json?
     window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
   if (!res.ok) {
-    const err = new Error((data as { error?: string }).error ?? `Request failed (${res.status})`) as Error & { details?: unknown };
+    const err = new Error((data as { error?: string }).error ?? `Request failed (${res.status})`) as ApiError;
+    err.status = res.status;
     err.details = (data as { details?: unknown }).details;
     throw err;
   }

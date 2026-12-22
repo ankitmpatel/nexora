@@ -32,6 +32,11 @@ export interface StartRunOptions {
    * sub-runs an agent started through a tool, since the agent can't wait.
    */
   canPause?: boolean;
+  /**
+   * Run the editor's unpublished draft instead of the published graph (the editor's Run button).
+   * Without a draft this is an ordinary run of the published version.
+   */
+  draft?: boolean;
 }
 
 export type { RunActor };
@@ -396,6 +401,8 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
     opts.actor ?? (trigger === "cron" || trigger === "poll" || trigger === "email" ? { type: "cron" } : trigger === "webhook" ? { type: "webhook" } : opts.parent ? { type: "workflow", id: opts.parent.runId } : undefined);
   const traced = wf.traceEnabled;
   const audited = wf.auditEnabled;
+  const isDraft = !!opts.draft && wf.draftGraph !== null;
+  const graph = isDraft ? wf.draftGraph! : wf.graph;
   ensureSession(agent.id, sessionId);
   db.insert(schema.runs)
     .values({
@@ -411,8 +418,10 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
       audited,
       // IP and user agent only go in the audit trail.
       actor: actor && !audited ? { ...actor, ip: undefined, userAgent: undefined } : (actor ?? null),
-      workflowVersion: wf.version,
-      graphSnapshot: audited ? wf.graph : null,
+      // A draft isn't kept anywhere else, so its run keeps the graph it ran.
+      workflowVersion: isDraft ? null : wf.version,
+      isDraft,
+      graphSnapshot: audited || isDraft ? graph : null,
     })
     .run();
 
@@ -425,8 +434,9 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
   audit?.append("run.started", {
     workflowId: wf.id,
     workflowName: wf.name,
-    workflowVersion: wf.version,
-    graphSha256: sha256(canonicalJson(wf.graph)),
+    workflowVersion: isDraft ? null : wf.version,
+    draft: isDraft,
+    graphSha256: sha256(canonicalJson(graph)),
     agentId: agent.id,
     defaults: { provider: agent.defaultProvider, model: agent.defaultModel },
     trigger,
@@ -436,7 +446,7 @@ export function startRun(opts: StartRunOptions): { runId: string; done: Promise<
     input: digest(input),
   });
 
-  const x: Execution = { runId, wf, agent, graph: wf.graph, sessionId, depth, canPause: opts.canPause ?? true, parentRunId: opts.parent?.runId ?? null, signal, tracer, audit };
+  const x: Execution = { runId, wf, agent, graph, sessionId, depth, canPause: opts.canPause ?? true, parentRunId: opts.parent?.runId ?? null, signal, tracer, audit };
   emit(runId, { type: "run_started", runId, at: Date.now() });
   return { runId, done: execute(x, makeRunContext(x), { input }) };
 }

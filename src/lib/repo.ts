@@ -38,14 +38,17 @@ export function listWorkflows(agentId?: string) {
       description: schema.workflows.description,
       enabled: schema.workflows.enabled,
       updatedAt: schema.workflows.updatedAt,
+      version: schema.workflows.version,
+      hasDraft: sql<number>`(workflows.draft_graph_json is not null)`,
       graph: schema.workflows.graph,
       lastRunStatus: sql<string | null>`(select status from runs r where r.workflow_id = workflows.id order by started_at desc limit 1)`,
       runCount: sql<number>`(select count(*) from runs r where r.workflow_id = workflows.id)`,
     })
     .from(schema.workflows);
   const rows = (agentId ? q.where(eq(schema.workflows.agentId, agentId)) : q).orderBy(desc(schema.workflows.updatedAt)).all();
-  return rows.map(({ graph, ...r }) => ({
+  return rows.map(({ graph, hasDraft, ...r }) => ({
     ...r,
+    hasDraft: !!hasDraft,
     nodeCount: graph.nodes.length,
     triggerMode: String(graph.nodes.find((n) => n.type === "trigger")?.data?.config?.mode ?? "manual"),
   }));
@@ -102,6 +105,12 @@ export const editorGraph = (wf: Pick<Workflow, "graph" | "draftGraph">) => wf.dr
 /** The draft's state, as the editor needs it after any change. */
 export function draftState(wf: Workflow) {
   return { version: wf.version, draftRevision: wf.draftRevision, hasDraft: wf.draftGraph !== null, draftUpdatedBy: wf.draftUpdatedBy };
+}
+
+/** What the editor needs after loading or changing a workflow: the graph it shows, its issues, and the draft's state. */
+export function editorView(wf: Workflow) {
+  const graph = editorGraph(wf);
+  return { workflow: wf, graph, issues: validateGraph(graph), draft: draftState(wf) };
 }
 
 /** 409 for a change based on an old revision. `details` tells the editor who changed it and to what. */
@@ -213,6 +222,8 @@ export function listRuns(workflowId: string, limit = 50) {
       costIncomplete: schema.runs.costIncomplete,
       traced: schema.runs.traced,
       audited: schema.runs.audited,
+      workflowVersion: schema.runs.workflowVersion,
+      isDraft: schema.runs.isDraft,
     })
     .from(schema.runs)
     .where(eq(schema.runs.workflowId, workflowId))

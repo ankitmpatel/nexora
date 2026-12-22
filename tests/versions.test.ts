@@ -167,6 +167,30 @@ describe("drafts and versions", () => {
     expect(repo.discardDraft(id, 1, null)).toMatchObject({ draftGraph: null, draftRevision: 2, version: 1 });
   });
 
+  it("a draft run runs the draft, keeps its graph, and names no version", async () => {
+    const id = makeWorkflow(agentId, simple("published"));
+    repo.setDraft(id, simple("draft"), 0, null);
+    const r = await runWorkflow({ workflowId: id, draft: true });
+    expect(JSON.stringify(r.output)).toContain("draft");
+    const run = db.select().from(schema.runs).where(eq(schema.runs.id, r.runId)).get()!;
+    expect(run).toMatchObject({ isDraft: true, workflowVersion: null, graphSnapshot: simple("draft") });
+    expect(repo.listVersions(id)[0].runCount).toBe(0);
+  });
+
+  it("asking for the draft when there is none runs the published version", async () => {
+    const id = makeWorkflow(agentId, simple("published"));
+    const r = await runWorkflow({ workflowId: id, draft: true });
+    expect(JSON.stringify(r.output)).toContain("published");
+    expect(db.select().from(schema.runs).where(eq(schema.runs.id, r.runId)).get()).toMatchObject({ isDraft: false, workflowVersion: 1, graphSnapshot: null });
+  });
+
+  it("lists show which workflows have unpublished changes", () => {
+    const id = makeWorkflow(agentId, simple("v1"));
+    expect(repo.listWorkflows(agentId).find((w) => w.id === id)).toMatchObject({ hasDraft: false, version: 1 });
+    repo.setDraft(id, simple("v2"), 0, null);
+    expect(repo.listWorkflows(agentId).find((w) => w.id === id)?.hasDraft).toBe(true);
+  });
+
   it("lists count each workflow's own runs and each agent's own workflows", async () => {
     const id = makeWorkflow(agentId, simple("v1"));
     makeWorkflow(agentId, simple("other"));

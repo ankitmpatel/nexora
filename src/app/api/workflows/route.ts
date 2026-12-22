@@ -19,8 +19,9 @@ export const POST = route(async (req: Request) => {
   const body = CreateWorkflow.parse(await readJson(req));
   let graph;
   if (body.duplicateOf) {
-    const { getWorkflow } = await import("@/lib/repo");
-    graph = structuredClone(getWorkflow(body.duplicateOf).graph);
+    // Copy what the editor shows, unpublished changes included.
+    const { editorGraph, getWorkflow } = await import("@/lib/repo");
+    graph = structuredClone(editorGraph(getWorkflow(body.duplicateOf)));
   }
   const wf = createWorkflow(body.agentId, body.name, body.description, graph);
   refreshSchedules();
