@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Set up" };
 export default function SetupPage() {
   if (countUsers() > 0) redirect("/login");
   return (
-    <AuthShell title="Welcome to Nexora" description="Create the admin account. You can add more people later in Settings → Security.">
+    <AuthShell title="Welcome to Nexora" description="Create the admin account. You can add more people later in Settings → Users & sign-in.">
       <SetupForm minLength={getAuthConfig().passwordMinLength} />
     </AuthShell>
   );

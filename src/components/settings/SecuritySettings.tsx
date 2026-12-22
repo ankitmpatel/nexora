@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { KeyRound, Link2, Mail, Monitor, Plus, Trash2 } from "lucide-react";
+import { Link2, Mail, Monitor, Plus, Trash2 } from "lucide-react";
 import type { PublicUser } from "@/lib/auth/users";
 import type { AuthConfigKey } from "@/lib/auth/config";
 import { PasswordInput } from "@/components/auth/forms";
@@ -38,7 +38,7 @@ const Sub = ({ title, children, actions }: { title: string; children?: ReactNode
       <h3 className="text-sm font-semibold">{title}</h3>
       {children && <p className="text-xs text-muted">{children}</p>}
     </div>
-    {actions}
+    {actions && <div className="shrink-0 whitespace-nowrap">{actions}</div>}
   </div>
 );
 
@@ -268,7 +268,7 @@ function AddUserModal({ open, onClose, onAdded, minLength }: { open: boolean; on
             Initial password ({minLength}+ characters)
           </Label>
           <PasswordInput autoComplete="new-password" value={form.password} onChange={set("password")} />
-          <p className="mt-1 text-xs text-muted">Share it with them; they can change it in Settings → Security.</p>
+          <p className="mt-1 text-xs text-muted">Share it with them; they can change it in Settings → Account.</p>
         </div>
         {error && <p className="text-sm text-danger">{error}</p>}
       </div>
@@ -506,7 +506,23 @@ function ConfigCard({ initial, onSaved }: { initial: AuthConfig; onSaved: (c: Au
 
 // ---------------------------------------------------------------------------------------------
 
+type SecurityTab = "account" | "api-keys" | "team";
+
+/** One settings tab's panel; inactive ones stay mounted but hidden so their edits survive. */
+function Panel({ id, tab, title, description, children }: { id: SecurityTab; tab: string; title: string; description: string; children: ReactNode }) {
+  return (
+    <section id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} hidden={tab !== id} className="space-y-4">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-sm text-muted">{description}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function SecuritySettings({
+  tab,
   me: initialMe,
   users,
   config: initialConfig,
@@ -514,6 +530,8 @@ export function SecuritySettings({
   apiKeys,
   workflows,
 }: {
+  /** The settings tab being shown; this holds the account, API keys and (for admins) users tabs. */
+  tab: string;
   me: PublicUser;
   users?: PublicUser[];
   config?: AuthConfig;
@@ -526,23 +544,21 @@ export function SecuritySettings({
   const [sessionsKey, setSessionsKey] = useState(0);
   const min = config ? Math.max(8, Number.parseInt(config.password_min_length.value, 10) || 8) : minLength;
   return (
-    <section id="security" className="scroll-mt-4 space-y-4">
-      <div>
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <KeyRound size={16} /> Security
-        </h2>
-        <p className="text-sm text-muted">Your account{me.role === "admin" ? ", the people who can sign in, and how sign-in and password resets work." : ", where you're signed in, and API keys for scripts."}</p>
-      </div>
-      <ProfileCard me={me} onChange={setMe} />
-      <PasswordCard minLength={min} onChanged={() => setSessionsKey((k) => k + 1)} />
-      <SessionsCard reloadKey={sessionsKey} />
-      <ApiKeysCard initial={apiKeys} workflows={workflows} />
+    <>
+      <Panel id="account" tab={tab} title="Account" description="Your profile and password, and the devices where you're signed in.">
+        <ProfileCard me={me} onChange={setMe} />
+        <PasswordCard minLength={min} onChanged={() => setSessionsKey((k) => k + 1)} />
+        <SessionsCard reloadKey={sessionsKey} />
+      </Panel>
+      <Panel id="api-keys" tab={tab} title="API keys" description="Keys let scripts and other apps run workflows through the API, without signing in.">
+        <ApiKeysCard initial={apiKeys} workflows={workflows} />
+      </Panel>
       {me.role === "admin" && users && config && (
-        <>
+        <Panel id="team" tab={tab} title="Users & sign-in" description="The people who can sign in, and how sign-in and password resets work.">
           <UsersCard me={me} initial={users} minLength={min} emailConfigured={config.smtp_host.isSet} />
           <ConfigCard initial={config} onSaved={setConfig} />
-        </>
+        </Panel>
       )}
-    </section>
+    </>
   );
 }

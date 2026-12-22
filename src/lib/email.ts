@@ -54,6 +54,6 @@ export async function sendWorkflowEmail(msg: { to: string[]; subject: string; bo
     text: msg.html ? htmlToText(msg.body) : msg.body,
     html: msg.html ? msg.body : undefined,
   });
-  if (!res.delivered) throw new Error("Email is not set up. Add SMTP settings in Settings → Security → Email (the message was written to the server log).");
+  if (!res.delivered) throw new Error("Email is not set up. Add SMTP settings in Settings → Users & sign-in → Email (SMTP) (the message was written to the server log).");
   return { to: msg.to, subject, delivered: true };
 }
