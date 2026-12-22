@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { db, schema } from "@/db/client";
 import { HttpError, currentSession, readJson, route } from "@/lib/api";
-import { editorView, getWorkflow, setDraft, touchAgent } from "@/lib/repo";
+import { deleteWorkflow, editorView, getWorkflow, setDraft, touchAgent } from "@/lib/repo";
 import { refreshSchedules } from "@/lib/scheduler";
 
 type Ctx = RouteContext<"/api/workflows/[id]">;
@@ -70,8 +70,7 @@ export const PUT = route(async (req: NextRequest, ctx: Ctx) => {
 
 export const DELETE = route(async (_req: NextRequest, ctx: Ctx) => {
   const { id } = await ctx.params;
-  getWorkflow(id);
-  db.delete(schema.workflows).where(eq(schema.workflows.id, id)).run();
+  deleteWorkflow(id);
   refreshSchedules();
   return { ok: true };
 });

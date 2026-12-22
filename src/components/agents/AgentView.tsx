@@ -23,6 +23,8 @@ interface WorkflowRow {
   hasDraft: boolean;
   nodeCount: number;
   triggerMode: string;
+  /** Other workflows that call this one; it can't be deleted while there are any. */
+  usedBy: { id: string; name: string; draftOnly: boolean }[];
 }
 
 const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock, poll: Rss, email: Mail };
@@ -67,6 +69,7 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
 
 function WorkflowList({ agentId, workflows }: { agentId: string; workflows: WorkflowRow[] }) {
   const router = useRouter();
+  const [deleting, setDeleting] = useState<WorkflowRow | null>(null);
   if (!workflows.length) return <EmptyState icon={<WorkflowIcon size={22} />} title="No workflows yet">Create a workflow to define what this agent does.</EmptyState>;
   const duplicate = async (wf: WorkflowRow) => {
     const copy = await api<{ id: string }>("/api/workflows", { method: "POST", json: { agentId, name: `${wf.name} (copy)`, description: wf.description, duplicateOf: wf.id } });
@@ -104,11 +107,104 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <button onClick={() => duplicate(wf)} className="rounded p-1 opacity-0 hover:bg-surface-2 group-hover:opacity-100" title="Duplicate">
                 <Copy size={13} />
               </button>
+              <button
+                onClick={() => setDeleting(wf)}
+                className="rounded p-1 opacity-0 hover:bg-surface-2 hover:text-danger group-hover:opacity-100"
+                title={wf.usedBy.length ? `Used by ${wf.usedBy.map((c) => c.name).join(", ")}` : "Delete"}
+                aria-label={`Delete ${wf.name}`}
+              >
+                <Trash2 size={13} />
+              </button>
             </div>
           </Card>
         );
       })}
+      {deleting && (
+        <DeleteWorkflowModal
+          key={deleting.id}
+          workflow={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            router.refresh();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** Confirms a delete, or explains which workflows still call this one and so block it. */
+function DeleteWorkflowModal({ workflow, onClose, onDeleted }: { workflow: WorkflowRow; onClose: () => void; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // The server checks again: a workflow may have started calling this one since the page loaded.
+  const [usedBy, setUsedBy] = useState(workflow.usedBy);
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/workflows/${workflow.id}`, { method: "DELETE" });
+      onDeleted();
+    } catch (e) {
+      const callers = (e as { details?: { callers?: WorkflowRow["usedBy"] } }).details?.callers;
+      if (callers?.length) setUsedBy(callers);
+      else setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+  const blocked = usedBy.length > 0;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={blocked ? "Can't delete this workflow" : "Delete workflow"}
+      footer={
+        blocked ? (
+          <Button onClick={onClose}>Close</Button>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={remove} disabled={busy}>
+              <Trash2 size={14} /> {busy ? "Deleting…" : "Delete"}
+            </Button>
+          </>
+        )
+      }
+    >
+      {blocked ? (
+        <div className="space-y-3 text-sm">
+          <p>
+            <span className="font-medium">{workflow.name}</span> is used by {usedBy.length === 1 ? "another workflow" : `${usedBy.length} other workflows`}. Remove it from{" "}
+            {usedBy.length === 1 ? "that workflow" : "them"} first, then delete it.
+          </p>
+          <ul className="space-y-1">
+            {usedBy.map((c) => (
+              <li key={c.id} className="flex items-center gap-2">
+                <WorkflowIcon size={13} className="shrink-0 text-muted" />
+                <Link href={`/workflows/${c.id}`} className="truncate text-accent-ink hover:underline">
+                  {c.name}
+                </Link>
+                {c.draftOnly && (
+                  <span title="Only its unpublished draft uses it. Remove it from the draft, or discard the draft.">
+                    <Badge tone="warning">draft</Badge>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="space-y-2 text-sm">
+          <p>
+            Delete <span className="font-medium">{workflow.name}</span>? Its version history and {workflow.runCount === 1 ? "1 run" : `${workflow.runCount} runs`} are deleted too. This can&apos;t be undone.
+          </p>
+          {error && <p className="text-xs text-danger">{error}</p>}
+        </div>
+      )}
+    </Modal>
   );
 }
 
