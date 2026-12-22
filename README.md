@@ -85,10 +85,10 @@ Data lives in `./data/app.db` (app data) and `./data/checkpoints.db` (LangGraph 
 
 Every page and API route needs a signed-in user, except the sign-in pages and webhook triggers (`/api/hooks/*`, which use their own secret).
 
-- **First run:** `/setup` creates the first account, an **admin**, and closes once any account exists. There is no public sign-up: admins add people in **Settings → Security → Users** as *member* (uses the app) or *admin* (also manages users, sign-in settings and MCP servers). All accounts share the same agents, workflows and settings.
+- **First run:** `/setup` creates the first account, an **admin**, and closes once any account exists. There is no public sign-up: admins add people in **Settings → Users & sign-in** as *member* (uses the app) or *admin* (also manages users, sign-in settings and MCP servers). All accounts share the same agents, workflows and settings.
 - **Sessions:** passwords are hashed with scrypt; the `af_session` cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Sessions live in `data/app.db` (only a SHA-256 of the token is stored), slide while in use, and can be signed out from Settings. Changing or resetting a password signs out the account's other sessions. Cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests are rejected, and sign-in and reset requests are rate limited.
-- **Forgot password:** `/forgot-password` emails a one-time link that expires in 60 minutes. The reply is the same whether or not the email has an account. Without SMTP set up, the link is written to the server log. Admins can also create a link for anyone in Settings → Security → Users, and if you're locked out entirely, run `npm run auth:reset-link -- you@example.com`.
-- **Configuration** (Settings → Security → Sign-in settings, admins only; env vars are fallbacks):
+- **Forgot password:** `/forgot-password` emails a one-time link that expires in 60 minutes. The reply is the same whether or not the email has an account. Without SMTP set up, the link is written to the server log. Admins can also create a link for anyone in Settings → Users & sign-in, and if you're locked out entirely, run `npm run auth:reset-link -- you@example.com`.
+- **Configuration** (Settings → Users & sign-in → Sign-in settings, admins only; env vars are fallbacks):
 
 | Setting | Env var | Default |
 |---|---|---|
@@ -102,7 +102,7 @@ Every page and API route needs a signed-in user, except the sign-in pages and we
 
 ### API keys
 
-Scripts call workflows with an API key instead of a browser session. Create one in **Settings → Security → API keys**. It's shown once, so copy it then.
+Scripts call workflows with an API key instead of a browser session. Create one in **Settings → API keys**. It's shown once, so copy it then.
 
 ```bash
 curl -X POST http://localhost:3000/api/workflows/<workflow-id>/run \
@@ -186,7 +186,7 @@ A run can stop and pick up later (a LangGraph `interrupt`). It has the status `w
 - **Web search** for the Web search node and tool: Tavily or Brave Search (API key, or the `SEARCH_API_KEY` env var), or a self-hosted SearXNG instance (its URL, with the JSON format enabled). **Test search** runs one query with the values in the form, saved or not.
 - **Email accounts (IMAP)** for *Email received* triggers, managed by admins. Add as many as you need; each trigger picks one. **Test connection** logs in and opens the inbox. Passwords are stored in `data/app.db` and never sent back to the browser.
 
-**Send email** (node and tool) uses the SMTP settings in Settings → Security, and fails the step when SMTP isn't set up. **Read web page** turns HTML into text (scripts, navigation and footers removed, links kept as `text (url)`). It refuses private and local addresses, including after redirects, unless the host is in the allowed hosts list. **Chat message** only posts to the service's own webhook hosts over https (Slack, Discord, Teams), refuses private and local addresses for *Other*, and doesn't follow redirects.
+**Send email** (node and tool) uses the SMTP settings in Settings → Users & sign-in, and fails the step when SMTP isn't set up. **Read web page** turns HTML into text (scripts, navigation and footers removed, links kept as `text (url)`). It refuses private and local addresses, including after redirects, unless the host is in the allowed hosts list. **Chat message** only posts to the service's own webhook hosts over https (Slack, Discord, Teams), refuses private and local addresses for *Other*, and doesn't follow redirects.
 
 ## Observability: tokens, cost, traces and audit
 

@@ -9,7 +9,7 @@ export interface MailResult {
 export async function sendMail(msg: { to: string; subject: string; text: string; html?: string }): Promise<MailResult> {
   const smtp = getAuthConfig().smtp;
   if (!smtp) {
-    console.info(`\n[auth] Email is not configured (Settings → Security → Email). Message for ${msg.to}:\n  Subject: ${msg.subject}\n\n${msg.text.replace(/^/gm, "  ")}\n`);
+    console.info(`\n[auth] Email is not configured (Settings → Users & sign-in → Email). Message for ${msg.to}:\n  Subject: ${msg.subject}\n\n${msg.text.replace(/^/gm, "  ")}\n`);
     return { delivered: false };
   }
   const transport = createTransport({

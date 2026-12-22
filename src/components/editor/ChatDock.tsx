@@ -296,7 +296,7 @@ export function ChatDock() {
           {activeProvider && !activeProvider.configured && (
             <p className="text-[11px] text-danger">
               {providerLabel(active!.provider)} has no API key yet. Add it in{" "}
-              <a href="/settings" className="underline">
+              <a href={`/settings?tab=models#provider-${active!.provider}`} className="underline">
                 Settings
               </a>
               .

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { db, schema } from "@/db/client";
 import { readJson, route } from "@/lib/api";
-import { getAgent, listSessions, listWorkflows } from "@/lib/repo";
+import { deleteAgent, getAgent, listSessions, listWorkflows } from "@/lib/repo";
 import { refreshSchedules } from "@/lib/scheduler";
 
 export const GET = route(async (_req: NextRequest, ctx: RouteContext<"/api/agents/[id]">) => {
@@ -29,8 +29,7 @@ export const PATCH = route(async (req: NextRequest, ctx: RouteContext<"/api/agen
 
 export const DELETE = route(async (_req: NextRequest, ctx: RouteContext<"/api/agents/[id]">) => {
   const { id } = await ctx.params;
-  getAgent(id);
-  db.delete(schema.agents).where(eq(schema.agents.id, id)).run();
+  deleteAgent(id);
   refreshSchedules();
   return { ok: true };
 });

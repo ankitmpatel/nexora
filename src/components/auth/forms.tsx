@@ -140,7 +140,7 @@ export function ForgotForm() {
         </div>
         {!sent.emailConfigured && (
           <p className="rounded-md bg-warning/12 px-2.5 py-2 text-muted">
-            Email isn&apos;t set up on this server, so the link was written to the server log instead. An admin can also create a reset link in Settings → Security, or
+            Email isn&apos;t set up on this server, so the link was written to the server log instead. An admin can also create a reset link in Settings → Users & sign-in, or
             run <code className="font-mono text-xs">npm run auth:reset-link -- {email || "you@example.com"}</code>.
           </p>
         )}

@@ -48,7 +48,28 @@ function DefaultModelCard({ catalog, onSave }: { catalog: ModelCatalog; onSave: 
   );
 }
 
-export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initial: PublicSettings; initialCatalog: ModelCatalog; /** Admins only. */ emailAccounts?: PublicEmailAccount[] }) {
+type FormTab = "models" | "embeddings" | "integrations";
+
+/** One settings tab's panel; inactive ones stay mounted but hidden so their edits survive. */
+const Panel = ({ id, tab, children }: { id: FormTab; tab: string; children: React.ReactNode }) => (
+  <section id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} hidden={tab !== id} className="space-y-4">
+    {children}
+  </section>
+);
+
+export function SettingsForm({
+  tab,
+  initial,
+  initialCatalog,
+  emailAccounts,
+}: {
+  /** The settings tab being shown; this form holds the models, embeddings and integrations tabs. */
+  tab: string;
+  initial: PublicSettings;
+  initialCatalog: ModelCatalog;
+  /** Admins only. */
+  emailAccounts?: PublicEmailAccount[];
+}) {
   const catalog = useModelCatalog(initialCatalog) ?? initialCatalog;
   const [settings, setSettings] = useState(initial);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -113,8 +134,8 @@ export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initi
   const broken = catalog.models.filter((m) => m.usage.agents.length + m.usage.workflows.length > 0 && (!m.enabled || !ready.some((p) => p.id === m.provider)));
 
   return (
-    <div className="space-y-8">
-      <section className="space-y-4">
+    <>
+      <Panel id="models" tab={tab}>
         <div>
           <h2 className="text-base font-semibold">Models & providers</h2>
           <p className="text-sm text-muted">
@@ -143,9 +164,9 @@ export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initi
         {catalog.providers.map((p) => (
           <ProviderCard key={p.id} status={p} catalog={catalog} settings={settings} edits={edits} onEdit={set} onSave={save} />
         ))}
-      </section>
+      </Panel>
 
-      <section className="space-y-4">
+      <Panel id="embeddings" tab={tab}>
         <div>
           <h2 className="text-base font-semibold">Embeddings</h2>
           <p className="text-sm text-muted">
@@ -209,9 +230,9 @@ export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initi
             {msg && <span className="text-sm text-success">{msg}</span>}
           </div>
         </Card>
-      </section>
+      </Panel>
 
-      <section className="space-y-4" id="integrations">
+      <Panel id="integrations" tab={tab}>
         <div>
           <h2 className="text-base font-semibold">Integrations</h2>
           <p className="text-sm text-muted">Web search for the Web search node and agent tool, and the mailboxes &quot;Email received&quot; triggers read.</p>
@@ -260,7 +281,7 @@ export function SettingsForm({ initial, initialCatalog, emailAccounts }: { initi
           </div>
           {emailAccounts ? <EmailAccounts initial={emailAccounts} /> : <p className="text-xs text-muted">Only admins can manage email accounts.</p>}
         </Card>
-      </section>
-    </div>
+      </Panel>
+    </>
   );
 }

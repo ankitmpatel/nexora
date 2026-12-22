@@ -611,7 +611,7 @@ export const NODE_METAS: NodeMeta[] = [
     outputHint: "{ to, subject, delivered }",
     label: "Send email",
     category: "Integrations",
-    description: "Send an email with the SMTP settings in Settings → Security.",
+    description: "Send an email with the SMTP settings in Settings → Users & sign-in.",
     icon: "Mail",
     color: "#3b82f6",
     inputs: ["in"],

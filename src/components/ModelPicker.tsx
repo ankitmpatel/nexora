@@ -130,7 +130,7 @@ export function ModelPicker({
       {warning && (
         <p className={cn("text-[11px]", warning.tone === "danger" ? "text-danger" : "text-warning")}>
           {warning.text}{" "}
-          <Link href={`/settings#provider-${provider}`} target="_blank" className="underline underline-offset-2 hover:text-fg">
+          <Link href={`/settings?tab=models#provider-${provider}`} target="_blank" className="underline underline-offset-2 hover:text-fg">
             Manage in Settings
           </Link>
         </p>

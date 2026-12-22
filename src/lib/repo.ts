@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
-import { defaultConfig } from "@/engine/nodes/meta";
+import { NODE_META_MAP, defaultConfig, isFieldVisible } from "@/engine/nodes/meta";
 import type { WorkflowGraph } from "@/engine/types";
 import { sameGraph } from "@/engine/diff";
 import { validateGraph } from "@/engine/validate";
@@ -29,6 +29,94 @@ export function getAgent(id: string) {
   return agent;
 }
 
+/** The workflows a graph runs: Run workflow and For each nodes, and an Agent node's callable workflows (when that tool is on). */
+function calledWorkflowIds(graph: WorkflowGraph | null | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const node of graph?.nodes ?? []) {
+    const meta = NODE_META_MAP[node.type];
+    const config = node.data?.config ?? {};
+    for (const f of meta?.fields ?? []) {
+      if ((f.kind !== "workflow" && f.kind !== "workflows") || !isFieldVisible(f, config, meta)) continue;
+      for (const v of ([] as unknown[]).concat(config[f.key] ?? [])) if (typeof v === "string" && v.trim()) ids.add(v.trim());
+    }
+  }
+  return ids;
+}
+
+export interface WorkflowCaller {
+  id: string;
+  name: string;
+  agentId: string;
+  /** Every agent starts with a "Main workflow", so callers are told apart by their agent. */
+  agentName: string;
+  /** Only the unpublished draft calls it; the published version doesn't. */
+  draftOnly: boolean;
+}
+
+/** For every workflow some other workflow calls, in its published graph or its draft: the workflows that call it. */
+export function workflowCallers(): Map<string, WorkflowCaller[]> {
+  const rows = db
+    .select({
+      id: schema.workflows.id,
+      name: schema.workflows.name,
+      agentId: schema.workflows.agentId,
+      agentName: schema.agents.name,
+      graph: schema.workflows.graph,
+      draftGraph: schema.workflows.draftGraph,
+    })
+    .from(schema.workflows)
+    .innerJoin(schema.agents, eq(schema.agents.id, schema.workflows.agentId))
+    .all();
+  const callers = new Map<string, WorkflowCaller[]>();
+  for (const wf of rows) {
+    const published = calledWorkflowIds(wf.graph);
+    const drafted = calledWorkflowIds(wf.draftGraph);
+    for (const target of new Set([...published, ...drafted])) {
+      if (target === wf.id) continue;
+      const list = callers.get(target) ?? [];
+      list.push({ id: wf.id, name: wf.name, agentId: wf.agentId, agentName: wf.agentName, draftOnly: !published.has(target) });
+      callers.set(target, list);
+    }
+  }
+  return callers;
+}
+
+/** Delete a workflow, its versions and its runs. Refused (409) while another workflow still calls it. */
+export function deleteWorkflow(id: string) {
+  getWorkflow(id);
+  const callers = workflowCallers().get(id) ?? [];
+  if (callers.length) {
+    const names = callers.map((c) => `"${c.name}" in ${c.agentName}${c.draftOnly ? " (draft)" : ""}`).join(", ");
+    throw new HttpError(409, `This workflow is used by ${names}. Remove it from ${callers.length === 1 ? "that workflow" : "those workflows"} first.`, { callers });
+  }
+  db.delete(schema.workflows).where(eq(schema.workflows.id, id)).run();
+}
+
+export interface AgentDeleteBlocker {
+  /** One of the agent's workflows… */
+  workflowId: string;
+  workflowName: string;
+  /** …and the workflows of other agents that call it. */
+  callers: WorkflowCaller[];
+}
+
+/** Delete an agent with its workflows, runs and sessions. Refused (409) while another agent's workflow calls one of its workflows. */
+export function deleteAgent(id: string) {
+  getAgent(id);
+  const callers = workflowCallers();
+  const blockers: AgentDeleteBlocker[] = [];
+  for (const wf of db.select({ id: schema.workflows.id, name: schema.workflows.name }).from(schema.workflows).where(eq(schema.workflows.agentId, id)).all()) {
+    // Calls between the agent's own workflows don't count: they're deleted together.
+    const outside = (callers.get(wf.id) ?? []).filter((c) => c.agentId !== id);
+    if (outside.length) blockers.push({ workflowId: wf.id, workflowName: wf.name, callers: outside });
+  }
+  if (blockers.length) {
+    const names = blockers.map((b) => `"${b.workflowName}" (used by ${b.callers.map((c) => `"${c.name}" in ${c.agentName}`).join(", ")})`).join(", ");
+    throw new HttpError(409, `Workflows of other agents use ${names}. Remove ${blockers.length === 1 ? "it" : "them"} from those workflows first.`, { blockers });
+  }
+  db.delete(schema.agents).where(eq(schema.agents.id, id)).run();
+}
+
 export function listWorkflows(agentId?: string) {
   const q = db
     .select({
@@ -46,9 +134,11 @@ export function listWorkflows(agentId?: string) {
     })
     .from(schema.workflows);
   const rows = (agentId ? q.where(eq(schema.workflows.agentId, agentId)) : q).orderBy(desc(schema.workflows.updatedAt)).all();
+  const callers = workflowCallers();
   return rows.map(({ graph, hasDraft, ...r }) => ({
     ...r,
     hasDraft: !!hasDraft,
+    usedBy: callers.get(r.id) ?? [],
     nodeCount: graph.nodes.length,
     triggerMode: String(graph.nodes.find((n) => n.type === "trigger")?.data?.config?.mode ?? "manual"),
   }));

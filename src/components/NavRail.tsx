@@ -68,7 +68,7 @@ export function NavRail({ user, theme }: { user: { name: string; email: string }
       <div className="mt-auto flex flex-col items-center gap-1">
         <ThemeToggle initial={theme} />
         <Link
-          href="/settings#security"
+          href="/settings?tab=account"
           title={`${user.name || user.email}\n${user.email}`}
           aria-label="Your account"
           className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg ring-1 ring-border-strong hover:ring-2 hover:ring-accent"
