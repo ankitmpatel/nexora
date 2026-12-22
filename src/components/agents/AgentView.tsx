@@ -24,7 +24,14 @@ interface WorkflowRow {
   nodeCount: number;
   triggerMode: string;
   /** Other workflows that call this one; it can't be deleted while there are any. */
-  usedBy: { id: string; name: string; draftOnly: boolean }[];
+  usedBy: { id: string; name: string; agentId: string; draftOnly: boolean }[];
+}
+
+/** One of the agent's workflows that another agent's workflows call, which blocks deleting the agent. */
+interface AgentDeleteBlocker {
+  workflowId: string;
+  workflowName: string;
+  callers: WorkflowRow["usedBy"];
 }
 
 const TRIGGER_ICON: Record<string, typeof Play> = { manual: Play, webhook: Webhook, cron: Clock, poll: Rss, email: Mail };
@@ -60,7 +67,7 @@ export function AgentView({ agent, workflows, sessions }: { agent: Agent; workfl
           {tab === "workflows" && <WorkflowList agentId={agent.id} workflows={workflows} />}
           {tab === "sessions" && <SessionList agentId={agent.id} sessions={sessions} />}
           {tab === "data" && <StoredData agentId={agent.id} />}
-          {tab === "settings" && <AgentSettings agent={agent} />}
+          {tab === "settings" && <AgentSettings agent={agent} workflows={workflows} />}
         </div>
       </div>
     </>
@@ -503,7 +510,7 @@ function SessionList({ agentId, sessions }: { agentId: string; sessions: Session
   );
 }
 
-function AgentSettings({ agent }: { agent: Agent }) {
+function AgentSettings({ agent, workflows }: { agent: Agent; workflows: WorkflowRow[] }) {
   const router = useRouter();
   const [form, setForm] = useState({
     name: agent.name,
@@ -514,6 +521,13 @@ function AgentSettings({ agent }: { agent: Agent }) {
   });
   const [saved, setSaved] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  // Calls between this agent's own workflows don't block: they're deleted together. The server checks again on delete.
+  const [blockers, setBlockers] = useState<AgentDeleteBlocker[]>(() =>
+    workflows
+      .map((wf) => ({ workflowId: wf.id, workflowName: wf.name, callers: wf.usedBy.filter((c) => c.agentId !== agent.id) }))
+      .filter((b) => b.callers.length),
+  );
   const save = async () => {
     await api(`/api/agents/${agent.id}`, { method: "PATCH", json: form });
     setSaved(true);
@@ -521,8 +535,16 @@ function AgentSettings({ agent }: { agent: Agent }) {
     router.refresh();
   };
   const remove = async () => {
-    await api(`/api/agents/${agent.id}`, { method: "DELETE" });
-    router.push("/");
+    setDeleteError("");
+    try {
+      await api(`/api/agents/${agent.id}`, { method: "DELETE" });
+      router.push("/");
+    } catch (e) {
+      const found = (e as { details?: { blockers?: AgentDeleteBlocker[] } }).details?.blockers;
+      if (found?.length) setBlockers(found);
+      else setDeleteError(e instanceof Error ? e.message : String(e));
+      setConfirmDelete(false);
+    }
   };
   return (
     <div className="max-w-2xl space-y-4">
@@ -550,24 +572,60 @@ function AgentSettings({ agent }: { agent: Agent }) {
           {saved && <span className="text-sm text-success">Saved</span>}
         </div>
       </Card>
-      <Card className="flex items-center justify-between p-4">
-        <div>
-          <div className="font-medium">Delete agent</div>
-          <div className="text-sm text-muted">Deletes its workflows, runs and sessions.</div>
-        </div>
-        {confirmDelete ? (
-          <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={remove}>
-              Confirm delete
-            </Button>
+      <Card className="p-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-medium">Delete agent</div>
+            <div className="text-sm text-muted">
+              {blockers.length ? "Other agents' workflows use some of this agent's workflows. Remove them from those workflows first." : "Deletes its workflows, runs and sessions."}
+            </div>
+            {deleteError && <div className="mt-1 text-xs text-danger">{deleteError}</div>}
           </div>
-        ) : (
-          <Button variant="danger" onClick={() => setConfirmDelete(true)}>
-            <Trash2 size={14} /> Delete
-          </Button>
+          {blockers.length ? (
+            <Button variant="danger" disabled title="Used by other agents' workflows">
+              <Trash2 size={14} /> Delete
+            </Button>
+          ) : confirmDelete ? (
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Button>
+              <Button variant="danger" onClick={remove}>
+                Confirm delete
+              </Button>
+            </div>
+          ) : (
+            <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+              <Trash2 size={14} /> Delete
+            </Button>
+          )}
+        </div>
+        {blockers.length > 0 && (
+          <ul className="mt-3 space-y-2 border-t border-border pt-3 text-sm">
+            {blockers.map((b) => (
+              <li key={b.workflowId}>
+                <Link href={`/workflows/${b.workflowId}`} className="font-medium hover:underline">
+                  {b.workflowName}
+                </Link>{" "}
+                <span className="text-muted">is used by</span>
+                <ul className="mt-1 space-y-1 pl-4">
+                  {b.callers.map((c) => (
+                    <li key={c.id} className="flex items-center gap-2">
+                      <WorkflowIcon size={13} className="shrink-0 text-muted" />
+                      <Link href={`/workflows/${c.id}`} className="truncate text-accent-ink hover:underline">
+                        {c.name}
+                      </Link>
+                      {c.draftOnly && (
+                        <span title="Only its unpublished draft uses it. Remove it from the draft, or discard the draft.">
+                          <Badge tone="warning">draft</Badge>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
     </div>

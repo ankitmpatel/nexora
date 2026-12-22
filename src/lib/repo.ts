@@ -82,6 +82,31 @@ export function deleteWorkflow(id: string) {
   db.delete(schema.workflows).where(eq(schema.workflows.id, id)).run();
 }
 
+export interface AgentDeleteBlocker {
+  /** One of the agent's workflows… */
+  workflowId: string;
+  workflowName: string;
+  /** …and the workflows of other agents that call it. */
+  callers: WorkflowCaller[];
+}
+
+/** Delete an agent with its workflows, runs and sessions. Refused (409) while another agent's workflow calls one of its workflows. */
+export function deleteAgent(id: string) {
+  getAgent(id);
+  const callers = workflowCallers();
+  const blockers: AgentDeleteBlocker[] = [];
+  for (const wf of db.select({ id: schema.workflows.id, name: schema.workflows.name }).from(schema.workflows).where(eq(schema.workflows.agentId, id)).all()) {
+    // Calls between the agent's own workflows don't count: they're deleted together.
+    const outside = (callers.get(wf.id) ?? []).filter((c) => c.agentId !== id);
+    if (outside.length) blockers.push({ workflowId: wf.id, workflowName: wf.name, callers: outside });
+  }
+  if (blockers.length) {
+    const names = blockers.map((b) => `"${b.workflowName}"`).join(", ");
+    throw new HttpError(409, `Workflows of other agents use ${names}. Remove ${blockers.length === 1 ? "it" : "them"} from those workflows first.`, { blockers });
+  }
+  db.delete(schema.agents).where(eq(schema.agents.id, id)).run();
+}
+
 export function listWorkflows(agentId?: string) {
   const q = db
     .select({
