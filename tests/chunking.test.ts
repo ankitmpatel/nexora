@@ -7,6 +7,7 @@ import { ChunkingSchema, defaultChunking, MetadataSchema, readChunking, LEGACY_C
 
 const { db, schema } = await import("@/db/client");
 const kb = await import("@/lib/rag/kb");
+const { buildTools } = await import("@/engine/tools");
 
 const embeddings = new LocalEmbeddings();
 const opts = { documentName: "doc.md", embeddings };
@@ -239,5 +240,31 @@ describe("knowledge base documents", () => {
     expect(preview.length).toBe(4);
     expect(preview[1].embedText).toMatch(/^help\.md › Billing › Refunds/);
     expect(db.select().from(schema.kbChunks).where(eq(schema.kbChunks.kbId, kbId)).all()).toHaveLength(0);
+  });
+
+  it("lets the agent's search tool filter by metadata, naming the keys it can use", async () => {
+    const kbId = makeKb();
+    await kb.ingestDocument(kbId, "pro.md", "Refunds for Pro plans take 2 days.", { metadata: { plan: "pro", year: 2026, tags: ["billing", "refunds"] } });
+    await kb.ingestDocument(kbId, "free.md", "Refunds for Free plans take 10 days.", { metadata: { plan: "free", year: 2025, summary: "x".repeat(100) } });
+    const [search] = buildTools({ tools: ["kb_search"], kbId, run: {} as never });
+
+    expect(search.name).toBe("knowledge_base_search");
+    expect(search.description).toContain('documentName ("pro.md", "free.md")');
+    expect(search.description).toContain('plan ("pro", "free")');
+    expect(search.description).toContain('tags ("billing", "refunds")');
+    expect(search.description).toMatch(/; summary; |; summary\. /);
+
+    const q = "how long do refunds take";
+    expect(await search.invoke({ query: q, filter: { plan: "free" } })).toMatch(/^\[1\] \(free\.md[\s\S]*10 days\.$/);
+    // Models often send numbers as strings.
+    expect(await search.invoke({ query: q, filter: { year: "2026" } })).toContain("pro.md");
+    expect(await search.invoke({ query: q, filter: {} })).toContain("[2]");
+    expect(await search.invoke({ query: q, filter: { plan: "enterprise" } })).toBe('No passages match the filter {"plan":"enterprise"}. Try another filter, or none.');
+  });
+
+  it("describes the search tool without filters when the knowledge base is empty", () => {
+    const [search] = buildTools({ tools: ["kb_search"], kbId: makeKb(), run: {} as never });
+    expect(search.description).not.toContain("filter");
+    expect(kb.metadataFacets(makeKb())).toEqual([]);
   });
 });

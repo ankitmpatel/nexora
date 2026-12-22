@@ -326,8 +326,36 @@ function matches(meta: Record<string, unknown>, filter: MetadataFilter) {
     const have = meta[key];
     const wants = Array.isArray(want) ? want : [want];
     const haves = Array.isArray(have) ? have : [have];
-    return wants.some((w) => haves.some((h) => h === w || (typeof h === "number" && String(h) === String(w))));
+    // Loose on type: a model or a URL may send 2026 as "2026" or true as "true".
+    return wants.some((w) => haves.some((h) => h === w || (h !== null && h !== undefined && typeof h !== "object" && String(h) === String(w))));
   });
+}
+
+export interface MetadataFacet {
+  key: string;
+  /** A sample of the values documents use, list items included. */
+  values: (string | number | boolean)[];
+  /** Whether there are more values than `values` lists. */
+  more: boolean;
+}
+
+/**
+ * The metadata keys a knowledge base's documents use, with some of their values, so a model can be
+ * told what it may filter on. Document names come first, as `documentName`.
+ */
+export function metadataFacets(kbId: string, maxValues = 12, maxKeys = 30): MetadataFacet[] {
+  const docs = db.select({ name: schema.kbDocuments.name, metadata: schema.kbDocuments.metadata }).from(schema.kbDocuments).where(eq(schema.kbDocuments.kbId, kbId)).all();
+  const seen = new Map<string, Set<string | number | boolean>>();
+  const add = (key: string, v: unknown) => {
+    if (!seen.has(key)) seen.set(key, new Set());
+    for (const item of Array.isArray(v) ? v : [v]) {
+      // Long text (descriptions, URLs) is filterable but useless to list.
+      if ((typeof item === "string" && item.length <= 60) || typeof item === "number" || typeof item === "boolean") seen.get(key)!.add(item);
+    }
+  };
+  for (const d of docs) add("documentName", d.name);
+  for (const d of docs) for (const [k, v] of Object.entries(d.metadata ?? {}).sort(([a], [b]) => a.localeCompare(b))) add(k, v);
+  return [...seen.entries()].slice(0, maxKeys).map(([key, values]) => ({ key, values: [...values].slice(0, maxValues), more: values.size > maxValues }));
 }
 
 /**
