@@ -8,6 +8,7 @@ import { ModelPicker } from "@/components/ModelPicker";
 import { Badge, Button, Input, Label, Select, Textarea, Toggle, api, cn, formatMs, formatTokens, formatUsd } from "@/components/ui";
 import { useEditor, type FlowNode } from "./store";
 import { JsonTree } from "./JsonTree";
+import { MetadataFilterField } from "./MetadataFilterField";
 
 type Insertable = HTMLInputElement | HTMLTextAreaElement;
 
@@ -32,7 +33,8 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
   const [copied, setCopied] = useState("");
   const edges = useEditor((s) => s.edges);
   const nodes = useEditor((s) => s.nodes);
-  const lastFocused = useRef<{ key: string; el: Insertable } | null>(null);
+  // `apply` is for fields made of several inputs, where the focused input's text isn't the field's value.
+  const lastFocused = useRef<{ key: string; el: Insertable; apply?: (next: string) => void } | null>(null);
 
   const config = node.data.config ?? {};
   const set = (key: string, value: unknown) => updateConfig(node.id, { [key]: value });
@@ -64,11 +66,12 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
       setTimeout(() => setCopied(""), 1800);
       return;
     }
-    const { el, key } = f;
+    const { el, key, apply } = f;
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     const next = el.value.slice(0, start) + text + el.value.slice(end);
-    set(key, next);
+    if (apply) apply(next);
+    else set(key, next);
     requestAnimationFrame(() => {
       el.focus();
       el.setSelectionRange(start + text.length, start + text.length);
@@ -192,8 +195,9 @@ function NodeConfig({ node, onDelete }: { node: FlowNode; onDelete: (id: string)
                 value={f.key === "onError" ? errorMode(config) : (config[f.key] ?? f.default)}
                 // onError replaces the older continueOnError switch: clear it so the two can't disagree.
                 onChange={(v) => (f.key === "onError" ? updateConfig(node.id, { onError: v, continueOnError: undefined }) : set(f.key, v))}
-                onFocus={(el) => (lastFocused.current = { key: f.key, el })}
+                onFocus={(el, apply) => (lastFocused.current = { key: f.key, el, apply })}
                 selfId={useEditor.getState().meta.id}
+                config={config}
               />
             );
           })}
@@ -248,7 +252,21 @@ function VarChip({ children, onClick }: { children: React.ReactNode; onClick: ()
   );
 }
 
-function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; value: unknown; onChange: (v: unknown) => void; onFocus: (el: Insertable) => void; selfId: string }) {
+function Field({
+  field,
+  value,
+  onChange,
+  onFocus,
+  selfId,
+  config,
+}: {
+  field: FieldDef;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  onFocus: (el: Insertable, apply?: (next: string) => void) => void;
+  selfId: string;
+  config: Record<string, unknown>;
+}) {
   const lookups = useEditor((s) => s.lookups);
   const agentId = useEditor((s) => s.meta.agentId);
   const label = <Label hint={field.required ? "required" : undefined}>{field.label}</Label>;
@@ -313,6 +331,8 @@ function Field({ field, value, onChange, onFocus, selfId }: { field: FieldDef; v
       );
     case "json":
       return <JsonField field={field} value={value} onChange={onChange} label={label} help={help} />;
+    case "metadataFilter":
+      return <MetadataFilterField kbId={String(config.kbId ?? "")} value={value} onChange={onChange} onFocus={onFocus} label={label} help={help} />;
     case "knowledgeBase":
       return (
         <div>

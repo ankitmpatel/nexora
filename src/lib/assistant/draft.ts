@@ -136,6 +136,21 @@ export class Draft {
           }
         }
         return v;
+      case "metadataFilter": {
+        const shape = `${where} must be an object of metadata key → value, e.g. {"plan": "pro", "lang": ["en", "de"]}, or one {{placeholder}} that gives such an object.`;
+        let filter = v;
+        if (typeof v === "string") {
+          if (/^\s*\{\{[^{}]+\}\}\s*$/.test(v)) return v.trim();
+          try {
+            filter = v.trim() ? JSON.parse(v) : {};
+          } catch {
+            throw new Error(shape);
+          }
+        }
+        if (filter === null || filter === undefined) return {};
+        if (typeof filter !== "object" || Array.isArray(filter)) throw new Error(shape);
+        return filter;
+      }
       case "provider":
         if (!PROVIDERS.includes(String(v ?? ""))) throw new Error(`${where} must be "" (agent default), anthropic, openai, or ollama.`);
         return String(v ?? "");

@@ -17,6 +17,7 @@ export type FieldKind =
   | "provider"
   | "model"
   | "knowledgeBase"
+  | "metadataFilter"
   | "workflow"
   | "workflows"
   | "mcpServers"
@@ -349,7 +350,13 @@ export const NODE_METAS: NodeMeta[] = [
       { key: "kbId", label: "Knowledge base", kind: "knowledgeBase", required: true },
       { key: "query", label: "Query", kind: "text", default: "{{input.text}}", required: true },
       { key: "topK", label: "Results", kind: "number", default: 4 },
-      { key: "filter", label: "Metadata filter (JSON)", kind: "json", default: {}, help: 'Only chunks whose document metadata matches, e.g. {"product": "pro", "lang": ["en", "de"]}.' },
+      {
+        key: "filter",
+        label: "Metadata filter",
+        kind: "metadataFilter",
+        default: {},
+        help: "Only search documents whose metadata matches every condition. A list [a, b] matches any of its values. A condition whose value comes out empty, like an unset {{input.plan}}, is skipped.",
+      },
     ],
     summary: (c) => `top ${c.topK ?? 4}: ${truncate(c.query, 30)}`,
   },

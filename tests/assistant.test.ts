@@ -45,6 +45,11 @@ describe("assistant draft", () => {
     expect(id).toBe("kb_retrieve_1");
     expect(d.node(id).data.config).toMatchObject({ kbId: "kb1", topK: 6, query: "{{input.text}}" });
     expect(() => d.updateNode({ id, config: { kbId: "Missing" } })).toThrow(/Unknown knowledge base "Missing". Available: "Handbook" \(kb1\)/);
+    d.updateNode({ id, config: { filter: '{"plan": "pro"}' } });
+    expect(d.node(id).data.config.filter).toEqual({ plan: "pro" });
+    d.updateNode({ id, config: { filter: "{{input.filter}}" } });
+    expect(d.node(id).data.config.filter).toBe("{{input.filter}}");
+    expect(() => d.updateNode({ id, config: { filter: ["pro"] } })).toThrow(/object of metadata key → value/);
     d.addNode({ type: "agent", id: "helper", config: { tools: "calculator, http_request", useMemory: "true" } });
     expect(d.node("helper").data.config).toMatchObject({ tools: ["calculator", "http_request"], useMemory: true });
   });

@@ -8,6 +8,9 @@ import { ChunkingSchema, defaultChunking, MetadataSchema, readChunking, LEGACY_C
 const { db, schema } = await import("@/db/client");
 const kb = await import("@/lib/rag/kb");
 const { buildTools } = await import("@/engine/tools");
+const { retrieveFilter } = await import("@/engine/nodes/core");
+const { runWorkflow } = await import("@/engine/run");
+const { makeAgent, makeWorkflow, node, edge } = await import("./helpers");
 
 const embeddings = new LocalEmbeddings();
 const opts = { documentName: "doc.md", embeddings };
@@ -266,5 +269,40 @@ describe("knowledge base documents", () => {
     const [search] = buildTools({ tools: ["kb_search"], kbId: makeKb(), run: {} as never });
     expect(search.description).not.toContain("filter");
     expect(kb.metadataFacets(makeKb())).toEqual([]);
+  });
+
+  it("normalises the Retrieve node's filter, dropping conditions that came out empty", () => {
+    expect(retrieveFilter(undefined)).toBeUndefined();
+    expect(retrieveFilter({})).toBeUndefined();
+    expect(retrieveFilter("")).toBeUndefined();
+    expect(retrieveFilter('{"plan": "pro"}')).toEqual({ plan: "pro" });
+    expect(retrieveFilter({ plan: "", lang: ["en", "", null], year: 2026, tag: [] })).toEqual({ lang: ["en"], year: 2026 });
+    expect(retrieveFilter({ plan: undefined })).toBeUndefined();
+    expect(() => retrieveFilter("not json")).toThrow(/expression must give an object/);
+    expect(() => retrieveFilter(["pro"])).toThrow(/object of key → value/);
+    expect(() => retrieveFilter({ plan: { nested: 1 } })).toThrow(/text, numbers/);
+  });
+
+  it("the Retrieve node filters by metadata from the run input, and searches everything when it's unset", async () => {
+    const kbId = makeKb();
+    await kb.ingestDocument(kbId, "pro.md", "Refunds for Pro plans take 2 days.", { metadata: { plan: "pro" } });
+    await kb.ingestDocument(kbId, "free.md", "Refunds for Free plans take 10 days.", { metadata: { plan: "free" } });
+    const wf = makeWorkflow(makeAgent(), {
+      nodes: [
+        node("t", "trigger"),
+        node("kb", "kb_retrieve", { kbId, query: "{{input.text}}", topK: 4, filter: { plan: "{{input.plan}}" } }),
+        node("out", "output", { name: "docs", value: "{{nodes.kb.chunks}}" }),
+      ],
+      edges: [edge("t", "kb"), edge("kb", "out")],
+    });
+    const docs = (run: { output?: unknown }) => (run.output as { document: string }[]).map((c) => c.document).sort();
+
+    const filtered = await runWorkflow({ workflowId: wf, input: { text: "how long do refunds take", plan: "free" } });
+    expect(filtered.status).toBe("succeeded");
+    expect(docs(filtered)).toEqual(["free.md"]);
+
+    const all = await runWorkflow({ workflowId: wf, input: { text: "how long do refunds take" } });
+    expect(all.status).toBe("succeeded");
+    expect(docs(all)).toEqual(["free.md", "pro.md"]);
   });
 });
