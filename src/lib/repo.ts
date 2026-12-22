@@ -47,6 +47,8 @@ export interface WorkflowCaller {
   id: string;
   name: string;
   agentId: string;
+  /** Every agent starts with a "Main workflow", so callers are told apart by their agent. */
+  agentName: string;
   /** Only the unpublished draft calls it; the published version doesn't. */
   draftOnly: boolean;
 }
@@ -54,8 +56,16 @@ export interface WorkflowCaller {
 /** For every workflow some other workflow calls, in its published graph or its draft: the workflows that call it. */
 export function workflowCallers(): Map<string, WorkflowCaller[]> {
   const rows = db
-    .select({ id: schema.workflows.id, name: schema.workflows.name, agentId: schema.workflows.agentId, graph: schema.workflows.graph, draftGraph: schema.workflows.draftGraph })
+    .select({
+      id: schema.workflows.id,
+      name: schema.workflows.name,
+      agentId: schema.workflows.agentId,
+      agentName: schema.agents.name,
+      graph: schema.workflows.graph,
+      draftGraph: schema.workflows.draftGraph,
+    })
     .from(schema.workflows)
+    .innerJoin(schema.agents, eq(schema.agents.id, schema.workflows.agentId))
     .all();
   const callers = new Map<string, WorkflowCaller[]>();
   for (const wf of rows) {
@@ -64,7 +74,7 @@ export function workflowCallers(): Map<string, WorkflowCaller[]> {
     for (const target of new Set([...published, ...drafted])) {
       if (target === wf.id) continue;
       const list = callers.get(target) ?? [];
-      list.push({ id: wf.id, name: wf.name, agentId: wf.agentId, draftOnly: !published.has(target) });
+      list.push({ id: wf.id, name: wf.name, agentId: wf.agentId, agentName: wf.agentName, draftOnly: !published.has(target) });
       callers.set(target, list);
     }
   }
@@ -76,7 +86,7 @@ export function deleteWorkflow(id: string) {
   getWorkflow(id);
   const callers = workflowCallers().get(id) ?? [];
   if (callers.length) {
-    const names = callers.map((c) => `"${c.name}"${c.draftOnly ? " (draft)" : ""}`).join(", ");
+    const names = callers.map((c) => `"${c.name}" in ${c.agentName}${c.draftOnly ? " (draft)" : ""}`).join(", ");
     throw new HttpError(409, `This workflow is used by ${names}. Remove it from ${callers.length === 1 ? "that workflow" : "those workflows"} first.`, { callers });
   }
   db.delete(schema.workflows).where(eq(schema.workflows.id, id)).run();
@@ -101,7 +111,7 @@ export function deleteAgent(id: string) {
     if (outside.length) blockers.push({ workflowId: wf.id, workflowName: wf.name, callers: outside });
   }
   if (blockers.length) {
-    const names = blockers.map((b) => `"${b.workflowName}"`).join(", ");
+    const names = blockers.map((b) => `"${b.workflowName}" (used by ${b.callers.map((c) => `"${c.name}" in ${c.agentName}`).join(", ")})`).join(", ");
     throw new HttpError(409, `Workflows of other agents use ${names}. Remove ${blockers.length === 1 ? "it" : "them"} from those workflows first.`, { blockers });
   }
   db.delete(schema.agents).where(eq(schema.agents.id, id)).run();

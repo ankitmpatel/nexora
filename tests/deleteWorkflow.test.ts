@@ -49,8 +49,8 @@ describe("deleteWorkflow", () => {
     const caller = make(agentId, calling(type, config(target.id)));
     const err = refused(target.id);
     expect(err.status).toBe(409);
-    expect(err.message).toContain(caller.name);
-    expect(err.details).toEqual({ callers: [{ id: caller.id, name: caller.name, agentId, draftOnly: false }] });
+    expect(err.message).toContain(`"${caller.name}" in Test agent`);
+    expect(err.details).toEqual({ callers: [{ id: caller.id, name: caller.name, agentId, agentName: "Test agent", draftOnly: false }] });
     expect(exists(target.id)).toBe(true);
   });
 
@@ -93,12 +93,14 @@ describe("deleteAgent", () => {
     const target = make(agentId, leaf());
     make(agentId, calling("run_workflow", { workflowId: target.id })); // same agent: doesn't block
     const other = makeAgent();
+    db.update(schema.agents).set({ name: "Other agent" }).where(eq(schema.agents.id, other)).run();
     const caller = make(other, calling("agent", { tools: ["call_workflow"], workflowIds: [target.id] }));
     const err = refused(agentId, repo.deleteAgent);
     expect(err.status).toBe(409);
     expect(err.message).toContain(target.name);
+    expect(err.message).toContain(`"${caller.name}" in Other agent`);
     expect(err.details).toEqual({
-      blockers: [{ workflowId: target.id, workflowName: target.name, callers: [{ id: caller.id, name: caller.name, agentId: other, draftOnly: false }] }],
+      blockers: [{ workflowId: target.id, workflowName: target.name, callers: [{ id: caller.id, name: caller.name, agentId: other, agentName: "Other agent", draftOnly: false }] }],
     });
     expect([agentExists(agentId), exists(target.id)]).toEqual([true, true]);
   });

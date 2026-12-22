@@ -13,6 +13,7 @@ import { TimeAgo } from "@/components/Time";
 
 interface WorkflowRow {
   id: string;
+  agentId: string;
   name: string;
   description: string;
   enabled: boolean;
@@ -24,7 +25,30 @@ interface WorkflowRow {
   nodeCount: number;
   triggerMode: string;
   /** Other workflows that call this one; it can't be deleted while there are any. */
-  usedBy: { id: string; name: string; agentId: string; draftOnly: boolean }[];
+  usedBy: { id: string; name: string; agentId: string; agentName: string; draftOnly: boolean }[];
+}
+
+type Caller = WorkflowRow["usedBy"][number];
+
+/** Every agent starts with a "Main workflow", so a caller is named with its agent. */
+const callerAgent = (c: Caller, agentId: string) => (c.agentId === agentId ? "this agent" : c.agentName);
+
+/** A workflow that calls the one being deleted: a link to it, its agent, and whether only its draft calls it. */
+function CallerItem({ caller: c, agentId }: { caller: Caller; agentId: string }) {
+  return (
+    <li className="flex min-w-0 items-center gap-2">
+      <WorkflowIcon size={13} className="shrink-0 text-muted" />
+      <Link href={`/workflows/${c.id}`} className="truncate text-accent-ink hover:underline">
+        {c.name}
+      </Link>
+      <span className="min-w-0 truncate text-muted">in {callerAgent(c, agentId)}</span>
+      {c.draftOnly && (
+        <span title="Only its unpublished draft uses it. Remove it from the draft, or discard the draft.">
+          <Badge tone="warning">draft</Badge>
+        </span>
+      )}
+    </li>
+  );
 }
 
 /** One of the agent's workflows that another agent's workflows call, which blocks deleting the agent. */
@@ -117,7 +141,7 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <button
                 onClick={() => setDeleting(wf)}
                 className="rounded p-1 opacity-0 hover:bg-surface-2 hover:text-danger group-hover:opacity-100"
-                title={wf.usedBy.length ? `Used by ${wf.usedBy.map((c) => c.name).join(", ")}` : "Delete"}
+                title={wf.usedBy.length ? `Used by ${wf.usedBy.map((c) => `${c.name} (${callerAgent(c, agentId)})`).join(", ")}` : "Delete"}
                 aria-label={`Delete ${wf.name}`}
               >
                 <Trash2 size={13} />
@@ -189,17 +213,7 @@ function DeleteWorkflowModal({ workflow, onClose, onDeleted }: { workflow: Workf
           </p>
           <ul className="space-y-1">
             {usedBy.map((c) => (
-              <li key={c.id} className="flex items-center gap-2">
-                <WorkflowIcon size={13} className="shrink-0 text-muted" />
-                <Link href={`/workflows/${c.id}`} className="truncate text-accent-ink hover:underline">
-                  {c.name}
-                </Link>
-                {c.draftOnly && (
-                  <span title="Only its unpublished draft uses it. Remove it from the draft, or discard the draft.">
-                    <Badge tone="warning">draft</Badge>
-                  </span>
-                )}
-              </li>
+              <CallerItem key={c.id} caller={c} agentId={workflow.agentId} />
             ))}
           </ul>
         </div>
@@ -610,17 +624,7 @@ function AgentSettings({ agent, workflows }: { agent: Agent; workflows: Workflow
                 <span className="text-muted">is used by</span>
                 <ul className="mt-1 space-y-1 pl-4">
                   {b.callers.map((c) => (
-                    <li key={c.id} className="flex items-center gap-2">
-                      <WorkflowIcon size={13} className="shrink-0 text-muted" />
-                      <Link href={`/workflows/${c.id}`} className="truncate text-accent-ink hover:underline">
-                        {c.name}
-                      </Link>
-                      {c.draftOnly && (
-                        <span title="Only its unpublished draft uses it. Remove it from the draft, or discard the draft.">
-                          <Badge tone="warning">draft</Badge>
-                        </span>
-                      )}
-                    </li>
+                    <CallerItem key={c.id} caller={c} agentId={agent.id} />
                   ))}
                 </ul>
               </li>
