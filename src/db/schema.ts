@@ -109,7 +109,12 @@ export const runs = sqliteTable(
     startedAt: integer("started_at").notNull().$defaultFn(now),
     finishedAt: integer("finished_at"),
   },
-  (t) => [index("runs_workflow_idx").on(t.workflowId, t.startedAt), index("runs_parent_idx").on(t.parentRunId)],
+  // The runs page lists runs newest first: top-level runs only (parent_run_id is null) by default, or all of them.
+  (t) => [
+    index("runs_workflow_idx").on(t.workflowId, t.startedAt),
+    index("runs_parent_idx").on(t.parentRunId, t.startedAt, t.id),
+    index("runs_started_idx").on(t.startedAt, t.id),
+  ],
 );
 
 /** Who or what started a run. */

@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Bot, BookOpen, LogOut, Plug, Settings, ShieldCheck } from "lucide-react";
+import { Activity, Bot, BookOpen, LogOut, Plug, Settings, ShieldCheck } from "lucide-react";
 import type { Theme } from "@/lib/theme";
 import { LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { api, cn } from "./ui";
 
 const ITEMS = [
-  { href: "/", label: "Agents", icon: Bot, match: (p: string) => p === "/" || p.startsWith("/agents") || p.startsWith("/workflows") || p.startsWith("/runs") },
+  { href: "/", label: "Agents", icon: Bot, match: (p: string) => p === "/" || p.startsWith("/agents") || p.startsWith("/workflows") },
+  { href: "/runs", label: "Runs", icon: Activity, match: (p: string) => p.startsWith("/runs") },
   { href: "/approvals", label: "Approvals", icon: ShieldCheck, match: (p: string) => p.startsWith("/approvals") },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen, match: (p: string) => p.startsWith("/knowledge") },
   { href: "/mcp", label: "MCP", icon: Plug, match: (p: string) => p.startsWith("/mcp") },

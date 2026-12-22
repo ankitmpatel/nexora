@@ -201,7 +201,9 @@ Two switches in **Workflow settings → Observability** apply to new runs:
 
 Without the audit log, runs still record who started them, but not their IP or user agent.
 
-API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
+**Runs page.** **Runs** in the side bar lists every workflow's runs, newest first. Tabs filter by status and show how many runs each has. You can also filter by agent, workflow, trigger and period (24 hours, 7 days, 30 days), and search by run id, workflow name or error text. Sub-runs (started by Run workflow, For each or an agent's tool) show under the run that started them, unless **Sub-runs** is on. Filters are kept in the URL, so a filtered view can be bookmarked or shared, and the list refreshes itself while runs are going.
+
+API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. `GET /api/runs` lists runs across workflows with the same filters as the page (`status`, `trigger`, `agent`, `workflow`, `period`, `q`, `sub=1`), 50 at a time, plus `counts` per status; pass the returned `nextCursor` as `cursor` for the next page. It's for signed-in users only. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
 
 ## Memory & RAG
 
