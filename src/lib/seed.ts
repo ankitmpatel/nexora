@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
 import { defaultConfig } from "@/engine/nodes/meta";
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from "@/engine/types";
+import { insertWorkflow } from "@/lib/repo";
 
 const n = (id: string, type: string, x: number, y: number, config: Record<string, unknown> = {}, label?: string): WorkflowNode => ({
   id,
@@ -98,7 +99,7 @@ export function seedIfEmpty() {
     })
     .run();
   for (const ex of EXAMPLES) {
-    db.insert(schema.workflows).values({ id: nanoid(), agentId, name: ex.name, description: ex.description, graph: ex.graph }).run();
+    insertWorkflow({ agentId, name: ex.name, description: ex.description, graph: ex.graph });
   }
   console.log("[seed] created Starter Agent with example workflows");
 }

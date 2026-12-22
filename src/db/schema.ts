@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, blob, index, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, blob, index, primaryKey, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { WorkflowGraph } from "@/engine/types";
 
 const now = () => Date.now();
@@ -30,11 +30,36 @@ export const workflows = sqliteTable(
     traceEnabled: integer("trace_enabled", { mode: "boolean" }).notNull().default(false),
     /** Keep a hash-chained audit log per run, plus who started it and the exact graph that ran. */
     auditEnabled: integer("audit_enabled", { mode: "boolean" }).notNull().default(false),
+    /** The published version: `graph` is its graph, and a row in workflow_versions keeps it. */
     version: integer("version").notNull().default(1),
+    /** The editor's unpublished changes; null when there are none. Triggers and runs never use it. */
+    draftGraph: text("draft_graph_json", { mode: "json" }).$type<WorkflowGraph>(),
+    /** Goes up on every draft save, publish, discard and restore: a save names the revision it was based on. */
+    draftRevision: integer("draft_revision").notNull().default(0),
+    /** Who last changed the draft (email), for the "changed elsewhere" message. */
+    draftUpdatedBy: text("draft_updated_by"),
     createdAt: integer("created_at").notNull().$defaultFn(now),
     updatedAt: integer("updated_at").notNull().$defaultFn(now),
   },
   (t) => [index("workflows_agent_idx").on(t.agentId)],
+);
+
+/** Every published graph of a workflow, so a version can be compared or restored. */
+export const workflowVersions = sqliteTable(
+  "workflow_versions",
+  {
+    id: text("id").primaryKey(),
+    workflowId: text("workflow_id")
+      .notNull()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    graph: text("graph_json", { mode: "json" }).$type<WorkflowGraph>().notNull(),
+    note: text("note").notNull().default(""),
+    /** Who published it (email); null for versions created by the app (new workflows, examples, the migration). */
+    publishedBy: text("published_by"),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [uniqueIndex("workflow_versions_wf_version_unique").on(t.workflowId, t.version)],
 );
 
 export const runs = sqliteTable(
@@ -76,7 +101,9 @@ export const runs = sqliteTable(
     /** Who started the run. */
     actor: text("actor_json", { mode: "json" }).$type<RunActor>(),
     workflowVersion: integer("workflow_version"),
-    /** The graph as it ran (audited runs only). */
+    /** Started from the editor on the unpublished draft; workflowVersion is then null and graphSnapshot holds the draft. */
+    isDraft: integer("is_draft", { mode: "boolean" }).notNull().default(false),
+    /** The graph as it ran (audited runs, draft runs, and runs that paused). */
     graphSnapshot: text("graph_snapshot_json", { mode: "json" }).$type<WorkflowGraph>(),
     startedAt: integer("started_at").notNull().$defaultFn(now),
     finishedAt: integer("finished_at"),

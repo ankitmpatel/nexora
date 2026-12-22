@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
+import { insertWorkflow } from "@/lib/repo";
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from "@/engine/types";
 
 export function makeAgent() {
@@ -10,8 +11,7 @@ export function makeAgent() {
 
 export function makeWorkflow(agentId: string, graph: WorkflowGraph, recursionLimit = 50) {
   const id = nanoid();
-  db.insert(schema.workflows).values({ id, agentId, name: `wf-${id}`, graph, recursionLimit }).run();
-  return id;
+  return insertWorkflow({ id, agentId, name: `wf-${id}`, graph, recursionLimit });
 }
 
 export const node = (id: string, type: string, config: Record<string, unknown> = {}): WorkflowNode => ({
