@@ -3,6 +3,7 @@ import { runSandboxed } from "@/lib/sandbox";
 import { getChatModel } from "@/lib/llm/providers";
 import { getCheckpointer, memoryThreadId } from "@/lib/llm/checkpointer";
 import { searchKnowledgeBase } from "@/lib/rag/kb";
+import { MetadataFilterSchema, type MetadataFilter } from "@/lib/rag/chunkingConfig";
 import type { NodeExecContext, NodeExecutor } from "../context";
 import { stringify } from "../template";
 import { httpRequest } from "../tools/http";
@@ -131,11 +132,35 @@ export const httpNode: NodeExecutor = async (ctx, c) => {
   return { output: res };
 };
 
+/**
+ * The Retrieve node's filter, after templates resolved: an object, or JSON text from an expression.
+ * Conditions that came out empty (an unset {{input.plan}}) are dropped, so a filter can be optional.
+ */
+export function retrieveFilter(raw: unknown): MetadataFilter | undefined {
+  let filter = raw;
+  if (typeof filter === "string") {
+    if (!filter.trim()) return undefined;
+    try {
+      filter = JSON.parse(filter);
+    } catch {
+      throw new Error("The metadata filter expression must give an object, or JSON text of one");
+    }
+  }
+  if (filter === undefined || filter === null) return undefined;
+  if (typeof filter !== "object" || Array.isArray(filter)) throw new Error("The metadata filter must be an object of key → value");
+  const kept = Object.entries(filter as Record<string, unknown>)
+    .map(([k, v]) => [k, Array.isArray(v) ? v.filter((x) => x !== undefined && x !== null && x !== "") : v] as const)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0));
+  const parsed = MetadataFilterSchema.safeParse(Object.fromEntries(kept));
+  if (!parsed.success) throw new Error("Metadata filter values must be text, numbers, true/false, or lists of those");
+  return Object.keys(parsed.data).length ? parsed.data : undefined;
+}
+
 export const kbRetrieveNode: NodeExecutor = async (_ctx, c) => {
   if (!c.kbId) throw new Error("Select a knowledge base");
   const query = stringify(c.query);
-  const chunks = await searchKnowledgeBase(String(c.kbId), query, Number(c.topK) || 4);
-  const text = chunks.map((h, i) => `[${i + 1}] ${h.document}\n${h.content}`).join("\n\n");
+  const chunks = await searchKnowledgeBase(String(c.kbId), query, Number(c.topK) || 4, retrieveFilter(c.filter));
+  const text = chunks.map((h, i) => `[${i + 1}] ${h.document}${h.section ? ` › ${h.section}` : ""}\n${h.content}`).join("\n\n");
   return { output: { text, chunks, query } };
 };
 

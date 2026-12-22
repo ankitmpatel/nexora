@@ -3,7 +3,8 @@ import { z } from "zod";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "@/db/client";
 import { evalMath, runSandboxed } from "@/lib/sandbox";
-import { searchKnowledgeBase } from "@/lib/rag/kb";
+import { metadataFacets, searchKnowledgeBase } from "@/lib/rag/kb";
+import { MetadataFilterSchema } from "@/lib/rag/chunkingConfig";
 import { agentScope, kvGet, kvList, kvSet } from "@/lib/kv";
 import { parseRecipients, recipientAllowed, sendWorkflowEmail } from "@/lib/email";
 import { httpRequest } from "./http";
@@ -23,6 +24,15 @@ export interface ToolBuildOptions {
 }
 
 const asText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+
+/** The search tool's description, naming the metadata keys this knowledge base's documents can be filtered by. */
+function kbSearchDescription(kbId: string) {
+  const base = "Search the knowledge base for passages relevant to a query. Use it for questions about the user's documents.";
+  const facets = metadataFacets(kbId);
+  if (!facets.length) return base;
+  const list = facets.map((f) => (f.values.length ? `${f.key} (${f.values.map((v) => JSON.stringify(v)).join(", ")}${f.more ? ", …" : ""})` : f.key)).join("; ");
+  return `${base} To narrow the search, pass a filter on document metadata. Keys and some of their values: ${list}. Filter only when the question clearly calls for it.`;
+}
 
 /** Build LangChain tools for an Agent node from its config. */
 export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
@@ -101,15 +111,22 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
     const kbId = opts.kbId;
     out.push(
       tool(
-        async ({ query, k }) => {
-          const hits = await searchKnowledgeBase(kbId, query, k ?? 4);
-          if (!hits.length) return "No relevant documents found.";
-          return hits.map((h, i) => `[${i + 1}] (${h.document}, score ${h.score})\n${h.content}`).join("\n\n");
+        async ({ query, k, filter }) => {
+          const active = filter && Object.keys(filter).length ? filter : undefined;
+          const hits = await searchKnowledgeBase(kbId, query, k ?? 4, active);
+          if (!hits.length) return active ? `No passages match the filter ${JSON.stringify(active)}. Try another filter, or none.` : "No relevant documents found.";
+          return hits.map((h, i) => `[${i + 1}] (${h.document}${h.section ? ` › ${h.section}` : ""}, v${h.version}, score ${h.score})\n${h.content}`).join("\n\n");
         },
         {
           name: "knowledge_base_search",
-          description: "Search the knowledge base for passages relevant to a query. Use it for questions about the user's documents.",
-          schema: z.object({ query: z.string(), k: z.number().int().min(1).max(10).optional() }),
+          description: kbSearchDescription(kbId),
+          schema: z.object({
+            query: z.string(),
+            k: z.number().int().min(1).max(10).optional(),
+            filter: MetadataFilterSchema.optional().describe(
+              'Only search documents whose metadata matches, e.g. {"plan": "pro"}. Every key must match; a list of values matches any of them. Leave it out to search everything.',
+            ),
+          }),
         },
       ),
     );

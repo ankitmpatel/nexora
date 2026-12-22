@@ -62,7 +62,7 @@
 Built with Next.js 16, SQLite, LangChain.js, and LangGraph.js.
 
 - **Agents** have a default model, default instructions, memory sessions, and any number of **workflows**.
-- **Workflows** are graphs you draw on a React Flow canvas. Each run compiles the graph into a LangGraph `StateGraph`, which gives you parallel branches, conditional routing, loops (bounded by a recursion limit), and streaming.
+- **Workflows** are graphs you draw on a React Flow canvas. You edit a draft and publish it as a new version, so work in progress never runs by accident. Each run compiles the graph into a LangGraph `StateGraph`, which gives you parallel branches, conditional routing, loops (bounded by a recursion limit), and streaming.
 - **Providers**: Anthropic, OpenAI or any OpenAI-compatible API, and Ollama. Set keys under **Settings**, or with the `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` env vars.
 
 ## Quick start
@@ -111,7 +111,7 @@ curl -X POST http://localhost:3000/api/workflows/<workflow-id>/run \
   -d '{"input": {"text": "hello"}, "wait": true}'
 ```
 
-- **Where keys work:** only on the run endpoints: `POST /api/workflows/:id/run`, `GET /api/workflows/:id/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/stream` and `POST /api/runs/:id/cancel`. Any other endpoint answers `403` to a key, so a leaked key can't edit workflows, read settings or create more keys.
+- **Where keys work:** only on the run endpoints: `POST /api/workflows/:id/run`, `GET /api/workflows/:id/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/stream`, `POST /api/runs/:id/cancel`, `POST /api/runs/:id/rerun` and `POST /api/runs/:id/retry`. Any other endpoint answers `403` to a key, so a leaked key can't edit workflows, read settings or create more keys.
 - **Who a key acts as:** its owner. Runs it starts show the trigger `api`. A key can be limited to chosen workflows and can expire after 30 days, 90 days or a year. Revoking it, or deleting its owner, stops it at once. Changing a password doesn't revoke keys.
 - **How keys are stored:** only as a SHA-256 hash. The workflow ID is in the editor's URL (`/workflows/<id>`).
 
@@ -136,15 +136,36 @@ Code: `src/lib/auth/` (passwords, sessions, resets, mail, config, API keys), `sr
 
 ## Triggers
 
-- **Manual**: the Run button, or `POST /api/workflows/:id/run` with `{ "input": {...}, "sessionId": "abc", "wait": true }` . Scripts authenticate with an [API key](#api-keys).
+- **Manual**: the editor's Run button (which runs the draft, see [Drafts, publishing and versions](#drafts-publishing-and-versions)), or `POST /api/workflows/:id/run` with `{ "input": {...}, "sessionId": "abc", "wait": true }`, which runs the published version. Scripts authenticate with an [API key](#api-keys).
 - **Webhook**: `POST /api/hooks/:workflowId?wait=true&session=abc`. If the trigger has a secret, send it in the `x-webhook-secret` header.
-- **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is saved.
+- **Cron**: a node-cron expression, scheduled when the server boots (`src/instrumentation.ts`) and rescheduled whenever a workflow is published or switched on or off.
 - **New feed items**: an RSS, Atom or JSON URL, checked on a cron schedule. Each new item starts one run with `{ item }`, oldest first, at most 25 per check. The first check of a URL only records what's already there, so turning the trigger on doesn't start a flood of runs. Items are remembered for 90 days.
 - **Email received**: reads one of the email accounts in **Settings → Integrations** (picked in the trigger; with a single account it's used by default) on a cron schedule. Each new unread message that passes the optional from / subject filters starts one run with `{ from, to, subject, text, html, date, messageId }` and is then marked read.
 
+## Drafts, publishing and versions
+
+Editing a workflow doesn't change what runs. The editor saves your changes to a **draft** as you work. Triggers, webhooks, the run API and other workflows keep running the **published version** until you click **Publish**.
+
+- **Status:** the editor's header shows **live · v12** when the canvas matches the published version, or **draft · v12 is live** when there are unpublished changes. On the agent page, workflows with unpublished changes have a **draft** badge.
+- **Testing a draft:** the editor's **Run draft** button runs what's on the canvas. These runs show `draft` in the run history and keep a copy of the graph they ran, because a draft isn't stored anywhere else. Every other run shows the version it used, such as `v12`.
+- **Publishing:** **Publish** lists what changed since the live version (steps added, removed or changed, and which settings changed) and takes an optional note. A draft with errors can't be published. Runs already going keep the version they started on.
+- **Version history:** **Versions** lists every published version with its note, who published it, what changed and how many runs used it. **Compare with canvas** shows how a version differs from what you're editing. **Restore to draft** copies a version into the draft, and it goes live when you publish. **Discard unpublished changes** goes back to the live version.
+- **What's versioned:** only the graph: steps, their settings, connections and layout. Name, description, **Enabled**, recursion limit, tracing and audit apply as soon as they're saved, so turning a workflow off stops its triggers at once.
+- **Editing at the same time:** each save names the revision of the draft it's based on. If someone else saved first, in another tab or browser, the save is refused and autosave stops. A banner then offers **Load saved version** (your edits are lost) or **Keep mine** (theirs are replaced). The browser also warns before you leave the page with unsaved edits.
+- **Upgrading:** each existing workflow's current graph becomes its first kept version. The version number used to go up on every save without keeping the graph, so the history starts at the current number.
+
+API (API keys can only run the published version):
+
+- `PUT /api/workflows/:id` with `{ "graph": {...}, "baseRevision": 3 }` saves the draft. If the draft has changed since revision 3, it answers `409` with `details.code` set to `"stale_draft"` and the current revision.
+- `POST /api/workflows/:id/publish` with `{ "baseRevision": 3, "note": "…" }` publishes the draft. `DELETE /api/workflows/:id/draft?baseRevision=3` discards it.
+- `GET /api/workflows/:id/versions` lists versions. `GET /api/workflows/:id/versions/:v` returns one with its graph. `POST /api/workflows/:id/versions/:v/restore` with `{ "baseRevision": 3 }` copies it into the draft.
+- `POST /api/workflows/:id/run` with `"draft": true` runs the draft (signed-in users only).
+
+Code: `src/lib/repo.ts` (drafts and versions), `src/engine/diff.ts` (comparing graphs, shared by the server and the editor), `src/components/editor/Versions.tsx`. The `workflows.graph` column always holds the published graph, so the code that runs workflows never reads a draft.
+
 ## Pausing: approvals, questions and long waits
 
-A run can stop and pick up later (a LangGraph `interrupt`). It has the status `waiting` meanwhile. Its state is in `data/checkpoints.db`, so it survives restarts, and it resumes from the graph it started with even if the workflow is edited meanwhile. Steps before the pause don't run again, and the paused step keeps its row, tokens and cost.
+A run can stop and pick up later (a LangGraph `interrupt`). It has the status `waiting` meanwhile. Its state is in `data/checkpoints.db`, so it survives restarts, and it resumes from the graph it started with even if the workflow is edited or a new version is published meanwhile. Steps before the pause don't run again, and the paused step keeps its row, tokens and cost.
 
 - **Approval** node: shows its message on the run page, in the editor's run console and on the **Approvals** page (with a count in the side bar). Approve or reject it, with an optional comment, and the run continues down `approved` or `rejected` with `{ approved, comment, by }`. **Reject after (hours)** rejects automatically.
 - **Ask a person** agent tool (`ask_human`): the agent asks a question, the run pauses, and the question shows on the Approvals page with an answer box. The agent continues with the answer, and can ask again. With **Question timeout** set, the agent is told no one answered.
@@ -180,7 +201,17 @@ Two switches in **Workflow settings → Observability** apply to new runs:
 
 Without the audit log, runs still record who started them, but not their IP or user agent.
 
-API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
+**Runs page.** **Runs** in the side bar lists every workflow's runs, newest first. Tabs filter by status and show how many runs each has. You can also filter by agent, workflow, trigger and period (24 hours, 7 days, 30 days), and search by run id, workflow name or error text. Sub-runs (started by Run workflow, For each or an agent's tool) show under the run that started them, unless **Sub-runs** is on. Filters are kept in the URL, so a filtered view can be bookmarked or shared, and the list refreshes itself while runs are going.
+
+**Re-run and retry.** A finished run's page has **Re-run**: a new run with the same input and session, on the current published version (a draft run re-runs the current draft). A failed run also has **Retry from failed step**: the same run continues from the step that failed. Steps that had finished aren't run again, so you don't pay for their LLM calls twice, and the run's steps, tokens and cost add up across both attempts.
+
+- **On the run page,** retry uses the version the run used. It's for errors that go away by themselves, such as a rate limit or a server that was down.
+- **In the editor's console,** retry uses what's on the canvas, so you can fix the failing step's settings and continue. This works as long as the steps and connections are the same as when the run started. If they changed, re-run instead.
+- **Retry isn't offered** for sub-runs (retry the run that started them, which starts that step again), or for runs that failed before this feature existed. The run page says why.
+- **How it works:** every run is checkpointed in `data/checkpoints.db` while it runs. A failed top-level run keeps its checkpoint, so it can be retried; every other run's checkpoint is removed when it finishes. Checkpoints of failed runs aren't cleaned up yet, so a workflow that fails often makes the file grow.
+- **A parallel branch** that was still going when another branch failed finishes in the background, but its result isn't kept, so a retry runs it again.
+
+API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. `POST /api/runs/:id/rerun` returns the new run's `runId`. `POST /api/runs/:id/retry` continues the run, with `{ "from": "editor" }` to use the editor's graph (signed-in users only); it answers `409` with the reason when the run can't be retried, and `GET /api/runs/:id` includes `retry: { ok, reason }`. `GET /api/runs` lists runs across workflows with the same filters as the page (`status`, `trigger`, `agent`, `workflow`, `period`, `q`, `sub=1`), 50 at a time, plus `counts` per status; pass the returned `nextCursor` as `cursor` for the next page. It's for signed-in users only. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
 
 ## Memory & RAG
 
@@ -204,7 +235,7 @@ Add Model Context Protocol servers on the **MCP** page, either by command (stdio
 Click **Ask AI** at the bottom of the workflow editor and describe what you want: *"build a flow that classifies support emails and drafts replies for urgent ones"*, or *"add a step that translates the reply to Spanish"*. The assistant edits the canvas through one checked tool, `edit_workflow`:
 
 - **Checked operations:** every operation is checked against the node catalog (types, config fields, select options, branch handles, knowledge base, workflow and MCP references, valid `{{…}}` paths). Rejected operations come back to the model with a message saying how to fix them, along with the validation report.
-- **Live and undoable:** changes appear on the canvas as they happen and save automatically. **Undo changes** / **Redo changes** reverts or reapplies a whole turn.
+- **Live and undoable:** changes appear on the canvas as they happen and save automatically to the draft, so nothing goes live until you publish. **Undo changes** / **Redo changes** reverts or reapplies a whole turn.
 - **Layout:** new nodes are placed next to their parents, and existing nodes only move to make room for an insert. A starter workflow is laid out from scratch.
 - **Model choice:** the gear icon picks the assistant's provider and model, saved in this browser. **Agent default** uses the workflow's agent model. Larger models build better workflows.
 - **Free tiers:** rate limits ("try again in 28s") are waited out, and a malformed tool call is resampled.
@@ -220,6 +251,7 @@ src/engine/
   compile.ts      canvas graph → LangGraph StateGraph (edges, conditional edges, joins)
   run.ts          run lifecycle, streamEvents → event bus → SSE (/api/runs/:id/stream)
   validate.ts     graph checks (trigger, required fields, joins, loops without exits)
+  diff.ts         what changed between two graphs (publish dialog, version history)
   approvals.ts    deciding, listing and expiring approvals and questions (resume lives in run.ts)
   waits.ts        what a paused run waits for (approval, question, sub-run, timer)
   tools/          LangChain tools for the Agent node

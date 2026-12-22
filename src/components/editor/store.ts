@@ -82,6 +82,22 @@ export interface WorkflowMeta {
   auditEnabled: boolean;
 }
 
+/** The draft's state on the server (see setDraft in lib/repo). */
+export interface DraftState {
+  /** The published version: what triggers, the API and other workflows run. */
+  version: number;
+  /** Sent with every save; the server refuses a save based on an older one. */
+  draftRevision: number;
+  hasDraft: boolean;
+  draftUpdatedBy: string | null;
+}
+
+/** A save was refused because someone else changed the workflow first. Autosave stops until it's resolved. */
+export interface SaveConflict {
+  message: string;
+  draftRevision: number;
+}
+
 export interface Lookups {
   knowledgeBases: { id: string; name: string }[];
   workflows: { id: string; name: string; agentId: string }[];
@@ -97,11 +113,17 @@ interface EditorState {
   dirty: boolean;
   saving: boolean;
   saveError?: string;
+  draft: DraftState;
+  conflict: SaveConflict | null;
   issues: GraphIssue[];
   run: RunView;
   lookups: Lookups;
 
-  init: (meta: WorkflowMeta, graph: WorkflowGraph, issues: GraphIssue[]) => void;
+  init: (meta: WorkflowMeta, graph: WorkflowGraph, issues: GraphIssue[], draft: DraftState) => void;
+  /** Show a graph the server sent (after discard, restore or loading theirs); keeps the run view. */
+  loadGraph: (graph: WorkflowGraph, issues: GraphIssue[], draft: DraftState) => void;
+  setDraftState: (draft: DraftState) => void;
+  setConflict: (c: SaveConflict | null) => void;
   setNodes: (fn: (n: FlowNode[]) => FlowNode[], markDirty?: boolean) => void;
   setEdges: (fn: (e: Edge[]) => Edge[], markDirty?: boolean) => void;
   setMeta: (patch: Partial<WorkflowMeta>) => void;
@@ -121,20 +143,38 @@ export const useEditor = create<EditorState>((set) => ({
   selectedId: null,
   dirty: false,
   saving: false,
+  draft: { version: 1, draftRevision: 0, hasDraft: false, draftUpdatedBy: null },
+  conflict: null,
   issues: [],
   run: emptyRun(),
   lookups: { knowledgeBases: [], workflows: [], mcpServers: [], emailAccounts: [] },
 
-  init: (meta, graph, issues) =>
+  init: (meta, graph, issues, draft) =>
     set({
       meta,
-      nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position, data: { label: n.data.label, config: n.data.config } })),
-      edges: graph.edges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined })),
+      nodes: toFlowNodes(graph),
+      edges: toFlowEdges(graph),
       selectedId: null,
       dirty: false,
+      saveError: undefined,
+      draft,
+      conflict: null,
       issues,
       run: emptyRun(),
     }),
+  loadGraph: (graph, issues, draft) =>
+    set((s) => ({
+      nodes: toFlowNodes(graph),
+      edges: toFlowEdges(graph),
+      selectedId: graph.nodes.some((n) => n.id === s.selectedId) ? s.selectedId : null,
+      dirty: false,
+      saveError: undefined,
+      draft,
+      conflict: null,
+      issues,
+    })),
+  setDraftState: (draft) => set({ draft }),
+  setConflict: (conflict) => set({ conflict }),
   setNodes: (fn, markDirty = true) => set((s) => ({ nodes: fn(s.nodes), dirty: s.dirty || markDirty })),
   setEdges: (fn, markDirty = true) => set((s) => ({ edges: fn(s.edges), dirty: s.dirty || markDirty })),
   setMeta: (patch) => set((s) => ({ meta: { ...s.meta, ...patch }, dirty: true })),
@@ -154,9 +194,10 @@ export const useEditor = create<EditorState>((set) => ({
       const r: RunView = { ...s.run, log: [...s.run.log] };
       switch (e.type) {
         case "run_started":
-          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : "Run started" });
+          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : r.status === "failed" ? "Retrying from the step that failed" : "Run started" });
           r.status = "running";
           r.approvals = undefined;
+          r.error = undefined;
           break;
         case "node_started":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
@@ -232,6 +273,11 @@ export const useEditor = create<EditorState>((set) => ({
       return { run: r };
     }),
 }));
+
+const toFlowNodes = (graph: WorkflowGraph): FlowNode[] =>
+  graph.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position, data: { label: n.data.label, config: n.data.config } }));
+const toFlowEdges = (graph: WorkflowGraph): Edge[] =>
+  graph.edges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined }));
 
 export function toGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
   return {

@@ -12,6 +12,8 @@ type DB = BetterSQLite3Database<typeof schema> & { $client: Database.Database };
 // Keep one connection across Next.js dev hot reloads.
 const g = globalThis as unknown as { __db?: DB };
 
+const MIGRATIONS = path.join(process.cwd(), "src/db/migrations");
+
 function open(): DB {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const sqlite = new Database(path.join(DATA_DIR, "app.db"));
@@ -19,9 +21,13 @@ function open(): DB {
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
   const db = drizzle(sqlite, { schema });
-  migrate(db, { migrationsFolder: path.join(process.cwd(), "src/db/migrations") });
+  migrate(db, { migrationsFolder: MIGRATIONS });
   return db;
 }
 
-export const db: DB = g.__db ?? (g.__db = open());
+const reused = g.__db;
+export const db: DB = reused ?? (g.__db = open());
+// The connection outlives dev hot reloads, so code that expects a migration added since it opened
+// would query columns that don't exist yet. Applied migrations are skipped, so this is cheap.
+if (reused) migrate(db, { migrationsFolder: MIGRATIONS });
 export { schema };

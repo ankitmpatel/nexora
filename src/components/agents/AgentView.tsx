@@ -19,6 +19,8 @@ interface WorkflowRow {
   updatedAt: number;
   lastRunStatus: string | null;
   runCount: number;
+  version: number;
+  hasDraft: boolean;
   nodeCount: number;
   triggerMode: string;
 }
@@ -80,6 +82,11 @@ function WorkflowList({ agentId, workflows }: { agentId: string; workflows: Work
               <div className="flex items-center gap-2">
                 <span className="truncate font-medium group-hover:text-accent-ink">{wf.name}</span>
                 {!wf.enabled && <Badge>disabled</Badge>}
+                {wf.hasDraft && (
+                  <span title={`Unpublished changes. Triggers run v${wf.version} until they're published.`}>
+                    <Badge tone="warning">draft</Badge>
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 line-clamp-2 text-sm text-muted">{wf.description || "No description"}</p>
             </Link>

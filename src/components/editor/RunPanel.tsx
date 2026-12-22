@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, ChevronDown, ExternalLink, History, Play, ShieldCheck, Square, Wrench } from "lucide-react";
+import { Activity, ChevronDown, ExternalLink, History, Loader2, Play, RotateCcw, ShieldCheck, Square, Wrench } from "lucide-react";
 import { Badge, Button, Input, Label, StatusDot, Textarea, api, cn, duration, formatTokens, formatUsd } from "@/components/ui";
 import { NODE_META_MAP } from "@/engine/nodes/meta";
 import { ApprovalCard } from "@/components/ApprovalCard";
@@ -24,6 +24,8 @@ interface RunRow {
   costIncomplete: boolean;
   traced: boolean;
   audited: boolean;
+  workflowVersion: number | null;
+  isDraft: boolean;
 }
 
 export function RunPanel({
@@ -31,6 +33,7 @@ export function RunPanel({
   onCancel,
   onLoadRun,
   onResumed,
+  onRetry,
   onClose,
 }: {
   onRun: (input: unknown, sessionId: string) => void;
@@ -38,6 +41,8 @@ export function RunPanel({
   onLoadRun: (runId: string) => void;
   /** An approval let the paused run continue: follow it again. */
   onResumed: (runId: string) => void;
+  /** Continue the failed run from the step that failed, with the canvas's settings. Resolves to an error message, or null. */
+  onRetry: () => Promise<string | null>;
   onClose: () => void;
 }) {
   const run = useEditor((s) => s.run);
@@ -49,6 +54,14 @@ export function RunPanel({
   const [sessionId, setSessionId] = useState("default");
   const [inputErr, setInputErr] = useState("");
   const [history, setHistory] = useState<RunRow[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<{ runId: string; message: string } | null>(null);
+  const retry = async () => {
+    setRetrying(true);
+    const message = await onRetry();
+    setRetryError(message && run.runId ? { runId: run.runId, message } : null);
+    setRetrying(false);
+  };
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -115,6 +128,9 @@ export function RunPanel({
               <StatusDot status={r.status} />
               <span className="w-16 capitalize">{r.status}</span>
               <Badge>{r.trigger}</Badge>
+              <span className="w-10 font-mono text-muted" title={r.isDraft ? "Ran the unpublished draft" : r.workflowVersion ? `Ran published version ${r.workflowVersion}` : undefined}>
+                {r.isDraft ? "draft" : r.workflowVersion ? `v${r.workflowVersion}` : ""}
+              </span>
               <span className="font-mono text-muted">{r.sessionId}</span>
               <span className="min-w-0 flex-1 truncate text-danger">{r.error}</span>
               {r.traced && <Activity size={11} className="shrink-0 text-accent-ink" aria-label="Traced" />}
@@ -180,7 +196,17 @@ export function RunPanel({
             {run.status === "idle" ? (
               <p className="text-sm text-muted">—</p>
             ) : run.error ? (
-              <pre className="rounded-md bg-danger/10 p-2 font-mono text-[11px] whitespace-pre-wrap text-danger">{run.error}</pre>
+              <div className="space-y-2">
+                <pre className="rounded-md bg-danger/10 p-2 font-mono text-[11px] whitespace-pre-wrap text-danger">{run.error}</pre>
+                {run.status === "failed" && run.runId && (
+                  <>
+                    <Button size="sm" onClick={() => void retry()} disabled={retrying} title="Continue this run from the step that failed, with the settings on the canvas. Steps that finished aren't run again.">
+                      {retrying ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Retry from failed step
+                    </Button>
+                    {retryError?.runId === run.runId && <p className="text-[11px] text-danger">{retryError.message}</p>}
+                  </>
+                )}
+              </div>
             ) : run.status === "waiting" ? (
               <div className="space-y-2">
                 {(run.approvals ?? []).map((a) => (

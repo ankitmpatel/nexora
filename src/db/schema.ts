@@ -1,5 +1,6 @@
-import { sqliteTable, text, integer, real, blob, index, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, blob, index, primaryKey, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { WorkflowGraph } from "@/engine/types";
+import type { ChunkingConfig, DocumentMetadata } from "@/lib/rag/chunkingConfig";
 
 const now = () => Date.now();
 
@@ -30,11 +31,36 @@ export const workflows = sqliteTable(
     traceEnabled: integer("trace_enabled", { mode: "boolean" }).notNull().default(false),
     /** Keep a hash-chained audit log per run, plus who started it and the exact graph that ran. */
     auditEnabled: integer("audit_enabled", { mode: "boolean" }).notNull().default(false),
+    /** The published version: `graph` is its graph, and a row in workflow_versions keeps it. */
     version: integer("version").notNull().default(1),
+    /** The editor's unpublished changes; null when there are none. Triggers and runs never use it. */
+    draftGraph: text("draft_graph_json", { mode: "json" }).$type<WorkflowGraph>(),
+    /** Goes up on every draft save, publish, discard and restore: a save names the revision it was based on. */
+    draftRevision: integer("draft_revision").notNull().default(0),
+    /** Who last changed the draft (email), for the "changed elsewhere" message. */
+    draftUpdatedBy: text("draft_updated_by"),
     createdAt: integer("created_at").notNull().$defaultFn(now),
     updatedAt: integer("updated_at").notNull().$defaultFn(now),
   },
   (t) => [index("workflows_agent_idx").on(t.agentId)],
+);
+
+/** Every published graph of a workflow, so a version can be compared or restored. */
+export const workflowVersions = sqliteTable(
+  "workflow_versions",
+  {
+    id: text("id").primaryKey(),
+    workflowId: text("workflow_id")
+      .notNull()
+      .references(() => workflows.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    graph: text("graph_json", { mode: "json" }).$type<WorkflowGraph>().notNull(),
+    note: text("note").notNull().default(""),
+    /** Who published it (email); null for versions created by the app (new workflows, examples, the migration). */
+    publishedBy: text("published_by"),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+  },
+  (t) => [uniqueIndex("workflow_versions_wf_version_unique").on(t.workflowId, t.version)],
 );
 
 export const runs = sqliteTable(
@@ -76,12 +102,19 @@ export const runs = sqliteTable(
     /** Who started the run. */
     actor: text("actor_json", { mode: "json" }).$type<RunActor>(),
     workflowVersion: integer("workflow_version"),
-    /** The graph as it ran (audited runs only). */
+    /** Started from the editor on the unpublished draft; workflowVersion is then null and graphSnapshot holds the draft. */
+    isDraft: integer("is_draft", { mode: "boolean" }).notNull().default(false),
+    /** The graph as it ran (audited runs, draft runs, and runs that paused). */
     graphSnapshot: text("graph_snapshot_json", { mode: "json" }).$type<WorkflowGraph>(),
     startedAt: integer("started_at").notNull().$defaultFn(now),
     finishedAt: integer("finished_at"),
   },
-  (t) => [index("runs_workflow_idx").on(t.workflowId, t.startedAt), index("runs_parent_idx").on(t.parentRunId)],
+  // The runs page lists runs newest first: top-level runs only (parent_run_id is null) by default, or all of them.
+  (t) => [
+    index("runs_workflow_idx").on(t.workflowId, t.startedAt),
+    index("runs_parent_idx").on(t.parentRunId, t.startedAt, t.id),
+    index("runs_started_idx").on(t.startedAt, t.id),
+  ],
 );
 
 /** Who or what started a run. */
@@ -209,6 +242,8 @@ export const knowledgeBases = sqliteTable("knowledge_bases", {
   description: text("description").notNull().default(""),
   embeddingProvider: text("embedding_provider").notNull(),
   embeddingModel: text("embedding_model").notNull(),
+  /** Chunking for new documents that don't name their own. Null: the original recursive 1000/150. */
+  chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
   createdAt: integer("created_at").notNull().$defaultFn(now),
 });
 
@@ -220,11 +255,36 @@ export const kbDocuments = sqliteTable(
       .notNull()
       .references(() => knowledgeBases.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    /** The current version's content; earlier versions are in kb_document_versions. */
     content: text("content").notNull(),
     chunkCount: integer("chunk_count").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    metadata: text("metadata_json", { mode: "json" }).$type<DocumentMetadata>(),
+    chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+    updatedAt: integer("updated_at").notNull().default(0).$defaultFn(now),
+  },
+  (t) => [index("kb_documents_kb_idx").on(t.kbId), index("kb_documents_kb_name_idx").on(t.kbId, t.name)],
+);
+
+/** Every version of a document: what it said, how it was chunked, and its metadata at the time. */
+export const kbDocumentVersions = sqliteTable(
+  "kb_document_versions",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => kbDocuments.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    content: text("content").notNull(),
+    metadata: text("metadata_json", { mode: "json" }).$type<DocumentMetadata>(),
+    chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
+    chunkCount: integer("chunk_count").notNull().default(0),
+    note: text("note").notNull().default(""),
     createdAt: integer("created_at").notNull().$defaultFn(now),
   },
-  (t) => [index("kb_documents_kb_idx").on(t.kbId)],
+  (t) => [uniqueIndex("kb_document_versions_doc_version_unique").on(t.documentId, t.version)],
 );
 
 export const kbChunks = sqliteTable(
@@ -237,11 +297,19 @@ export const kbChunks = sqliteTable(
     documentId: text("document_id")
       .notNull()
       .references(() => kbDocuments.id, { onDelete: "cascade" }),
+    /** The document version these chunks were made from. Only the current version's chunks are kept. */
+    version: integer("version").notNull().default(1),
+    chunkIndex: integer("chunk_index").notNull().default(0),
+    /** The matched unit: the chunk as the strategy cut it. */
     content: text("content").notNull(),
+    /** What was embedded, when it isn't `content` (e.g. markdown with its heading path). */
+    embedText: text("embed_text"),
+    /** What retrieval returns instead of `content` (parent chunk, sentence window). */
+    context: text("context"),
     metadata: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>(),
     embedding: blob("embedding", { mode: "buffer" }).notNull(),
   },
-  (t) => [index("kb_chunks_kb_idx").on(t.kbId)],
+  (t) => [index("kb_chunks_kb_idx").on(t.kbId), index("kb_chunks_doc_idx").on(t.documentId)],
 );
 
 /** OAuth settings and state for an HTTP MCP server. Secrets and tokens never leave the server. */

@@ -3,6 +3,8 @@ import { nanoid } from "nanoid";
 import { db, schema } from "@/db/client";
 import { defaultConfig } from "@/engine/nodes/meta";
 import type { WorkflowGraph } from "@/engine/types";
+import { sameGraph } from "@/engine/diff";
+import { validateGraph } from "@/engine/validate";
 import { HttpError, notFound } from "./api";
 
 export function listAgents() {
@@ -14,7 +16,7 @@ export function listAgents() {
       defaultProvider: schema.agents.defaultProvider,
       defaultModel: schema.agents.defaultModel,
       updatedAt: schema.agents.updatedAt,
-      workflowCount: sql<number>`(select count(*) from workflows w where w.agent_id = ${schema.agents.id})`,
+      workflowCount: sql<number>`(select count(*) from workflows w where w.agent_id = agents.id)`,
     })
     .from(schema.agents)
     .orderBy(desc(schema.agents.updatedAt))
@@ -36,14 +38,17 @@ export function listWorkflows(agentId?: string) {
       description: schema.workflows.description,
       enabled: schema.workflows.enabled,
       updatedAt: schema.workflows.updatedAt,
+      version: schema.workflows.version,
+      hasDraft: sql<number>`(workflows.draft_graph_json is not null)`,
       graph: schema.workflows.graph,
-      lastRunStatus: sql<string | null>`(select status from runs r where r.workflow_id = ${schema.workflows.id} order by started_at desc limit 1)`,
-      runCount: sql<number>`(select count(*) from runs r where r.workflow_id = ${schema.workflows.id})`,
+      lastRunStatus: sql<string | null>`(select status from runs r where r.workflow_id = workflows.id order by started_at desc limit 1)`,
+      runCount: sql<number>`(select count(*) from runs r where r.workflow_id = workflows.id)`,
     })
     .from(schema.workflows);
   const rows = (agentId ? q.where(eq(schema.workflows.agentId, agentId)) : q).orderBy(desc(schema.workflows.updatedAt)).all();
-  return rows.map(({ graph, ...r }) => ({
+  return rows.map(({ graph, hasDraft, ...r }) => ({
     ...r,
+    hasDraft: !!hasDraft,
     nodeCount: graph.nodes.length,
     triggerMode: String(graph.nodes.find((n) => n.type === "trigger")?.data?.config?.mode ?? "manual"),
   }));
@@ -67,12 +72,133 @@ export function newWorkflowGraph(): WorkflowGraph {
   };
 }
 
+/** Insert a workflow, published as version 1 (a row in workflow_versions keeps that graph). */
+export function insertWorkflow(values: { id?: string; agentId: string; name: string; description?: string; graph: WorkflowGraph; recursionLimit?: number }) {
+  const id = values.id ?? nanoid();
+  db.transaction((tx) => {
+    tx.insert(schema.workflows)
+      .values({ ...values, id, version: 1 })
+      .run();
+    tx.insert(schema.workflowVersions).values({ id: nanoid(), workflowId: id, version: 1, graph: values.graph }).run();
+  });
+  return id;
+}
+
 export function createWorkflow(agentId: string, name: string, description = "", graph?: WorkflowGraph) {
   getAgent(agentId);
-  const id = nanoid();
-  db.insert(schema.workflows).values({ id, agentId, name, description, graph: graph ?? newWorkflowGraph() }).run();
+  const id = insertWorkflow({ agentId, name, description, graph: graph ?? newWorkflowGraph() });
   touchAgent(agentId);
   return getWorkflow(id);
+}
+
+// ---- drafts and versions ----
+//
+// `workflows.graph` is the published graph: triggers, the run API and sub-workflow calls only ever use it.
+// The editor works on `draftGraph` (null = no unpublished changes). Every change to the draft names the
+// `draftRevision` it was based on, so two editors can't silently overwrite each other.
+
+type Workflow = typeof schema.workflows.$inferSelect;
+
+/** What the editor shows: the draft when there is one, else the published graph. */
+export const editorGraph = (wf: Pick<Workflow, "graph" | "draftGraph">) => wf.draftGraph ?? wf.graph;
+
+/** The draft's state, as the editor needs it after any change. */
+export function draftState(wf: Workflow) {
+  return { version: wf.version, draftRevision: wf.draftRevision, hasDraft: wf.draftGraph !== null, draftUpdatedBy: wf.draftUpdatedBy };
+}
+
+/** What the editor needs after loading or changing a workflow: the graph it shows, its issues, and the draft's state. */
+export function editorView(wf: Workflow) {
+  const graph = editorGraph(wf);
+  return { workflow: wf, graph, issues: validateGraph(graph), draft: draftState(wf) };
+}
+
+/** 409 for a change based on an old revision. `details` tells the editor who changed it and to what. */
+function staleDraft(id: string): HttpError {
+  const wf = getWorkflow(id);
+  return new HttpError(409, wf.draftUpdatedBy ? `This workflow was changed elsewhere by ${wf.draftUpdatedBy}.` : "This workflow was changed elsewhere.", {
+    code: "stale_draft",
+    ...draftState(wf),
+  });
+}
+
+/**
+ * Write the draft if it's still at `baseRevision`. A graph equal to the published one clears the draft.
+ * Throws 409 (stale_draft) when someone else changed it first.
+ */
+export function setDraft(id: string, graph: WorkflowGraph | null, baseRevision: number, by: string | null) {
+  const wf = getWorkflow(id);
+  const draft = graph && !sameGraph(graph, wf.graph) ? graph : null;
+  const res = db
+    .update(schema.workflows)
+    .set({ draftGraph: draft, draftRevision: sql`${schema.workflows.draftRevision} + 1`, draftUpdatedBy: by, updatedAt: Date.now() })
+    .where(and(eq(schema.workflows.id, id), eq(schema.workflows.draftRevision, baseRevision)))
+    .run();
+  if (res.changes !== 1) throw staleDraft(id);
+  return getWorkflow(id);
+}
+
+export const discardDraft = (id: string, baseRevision: number, by: string | null) => setDraft(id, null, baseRevision, by);
+
+/**
+ * Make the draft the published graph, as a new version. Refuses a stale revision (409), no draft (409)
+ * and a draft with errors (422). The caller refreshes the schedules.
+ */
+export function publishDraft(id: string, opts: { baseRevision: number; note?: string; by: string | null }) {
+  const wf = getWorkflow(id);
+  if (wf.draftRevision !== opts.baseRevision) throw staleDraft(id);
+  const draft = wf.draftGraph;
+  if (!draft) throw new HttpError(409, "There are no unpublished changes.", { code: "no_draft" });
+  const errors = validateGraph(draft).filter((i) => i.level === "error");
+  if (errors.length) throw new HttpError(422, "Fix the errors before publishing.", errors);
+
+  const version = wf.version + 1;
+  db.transaction((tx) => {
+    const res = tx
+      .update(schema.workflows)
+      .set({ graph: draft, draftGraph: null, version, draftRevision: wf.draftRevision + 1, draftUpdatedBy: opts.by, updatedAt: Date.now() })
+      .where(and(eq(schema.workflows.id, id), eq(schema.workflows.draftRevision, opts.baseRevision)))
+      .run();
+    if (res.changes !== 1) throw staleDraft(id);
+    tx.insert(schema.workflowVersions)
+      .values({ id: nanoid(), workflowId: id, version, graph: draft, note: (opts.note ?? "").trim().slice(0, 500), publishedBy: opts.by })
+      .run();
+  });
+  touchAgent(wf.agentId);
+  return getWorkflow(id);
+}
+
+/** Every kept version, newest first, with how many runs used it. */
+export function listVersions(workflowId: string) {
+  getWorkflow(workflowId);
+  const v = schema.workflowVersions;
+  return db
+    .select({
+      version: v.version,
+      note: v.note,
+      publishedBy: v.publishedBy,
+      createdAt: v.createdAt,
+      runCount: sql<number>`(select count(*) from runs r where r.workflow_id = workflow_versions.workflow_id and r.workflow_version = workflow_versions.version and r.is_draft = 0)`,
+    })
+    .from(v)
+    .where(eq(v.workflowId, workflowId))
+    .orderBy(desc(v.version))
+    .all();
+}
+
+export function getVersion(workflowId: string, version: number) {
+  const row = db
+    .select()
+    .from(schema.workflowVersions)
+    .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, version)))
+    .get();
+  if (!row) throw notFound(`Version ${version} isn't kept`);
+  return row;
+}
+
+/** Copy a version's graph into the draft. Nothing goes live until it's published. */
+export function restoreVersion(id: string, version: number, baseRevision: number, by: string | null) {
+  return setDraft(id, getVersion(id, version).graph, baseRevision, by);
 }
 
 export function touchAgent(agentId: string) {
@@ -96,6 +222,8 @@ export function listRuns(workflowId: string, limit = 50) {
       costIncomplete: schema.runs.costIncomplete,
       traced: schema.runs.traced,
       audited: schema.runs.audited,
+      workflowVersion: schema.runs.workflowVersion,
+      isDraft: schema.runs.isDraft,
     })
     .from(schema.runs)
     .where(eq(schema.runs.workflowId, workflowId))
