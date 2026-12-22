@@ -337,7 +337,7 @@ export const NODE_METAS: NodeMeta[] = [
   },
   {
     type: "kb_retrieve",
-    outputHint: "{ text, chunks: [{ content, score, document }], query }",
+    outputHint: "{ text, chunks: [{ content, score, document, version, section, metadata }], query }",
     label: "Retrieve",
     category: "Memory & RAG",
     description: "Semantic search in a knowledge base (RAG).",
@@ -349,6 +349,7 @@ export const NODE_METAS: NodeMeta[] = [
       { key: "kbId", label: "Knowledge base", kind: "knowledgeBase", required: true },
       { key: "query", label: "Query", kind: "text", default: "{{input.text}}", required: true },
       { key: "topK", label: "Results", kind: "number", default: 4 },
+      { key: "filter", label: "Metadata filter (JSON)", kind: "json", default: {}, help: 'Only chunks whose document metadata matches, e.g. {"product": "pro", "lang": ["en", "de"]}.' },
     ],
     summary: (c) => `top ${c.topK ?? 4}: ${truncate(c.query, 30)}`,
   },

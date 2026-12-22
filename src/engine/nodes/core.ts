@@ -3,6 +3,7 @@ import { runSandboxed } from "@/lib/sandbox";
 import { getChatModel } from "@/lib/llm/providers";
 import { getCheckpointer, memoryThreadId } from "@/lib/llm/checkpointer";
 import { searchKnowledgeBase } from "@/lib/rag/kb";
+import type { MetadataFilter } from "@/lib/rag/chunkingConfig";
 import type { NodeExecContext, NodeExecutor } from "../context";
 import { stringify } from "../template";
 import { httpRequest } from "../tools/http";
@@ -134,8 +135,11 @@ export const httpNode: NodeExecutor = async (ctx, c) => {
 export const kbRetrieveNode: NodeExecutor = async (_ctx, c) => {
   if (!c.kbId) throw new Error("Select a knowledge base");
   const query = stringify(c.query);
-  const chunks = await searchKnowledgeBase(String(c.kbId), query, Number(c.topK) || 4);
-  const text = chunks.map((h, i) => `[${i + 1}] ${h.document}\n${h.content}`).join("\n\n");
+  let filter = c.filter;
+  if (typeof filter === "string") filter = filter.trim() ? JSON.parse(filter) : undefined;
+  if (filter !== undefined && (typeof filter !== "object" || filter === null || Array.isArray(filter))) throw new Error("Metadata filter must be a JSON object");
+  const chunks = await searchKnowledgeBase(String(c.kbId), query, Number(c.topK) || 4, filter as MetadataFilter | undefined);
+  const text = chunks.map((h, i) => `[${i + 1}] ${h.document}${h.section ? ` › ${h.section}` : ""}\n${h.content}`).join("\n\n");
   return { output: { text, chunks, query } };
 };
 

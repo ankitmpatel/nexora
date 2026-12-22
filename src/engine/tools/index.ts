@@ -104,7 +104,7 @@ export function buildTools(opts: ToolBuildOptions): StructuredToolInterface[] {
         async ({ query, k }) => {
           const hits = await searchKnowledgeBase(kbId, query, k ?? 4);
           if (!hits.length) return "No relevant documents found.";
-          return hits.map((h, i) => `[${i + 1}] (${h.document}, score ${h.score})\n${h.content}`).join("\n\n");
+          return hits.map((h, i) => `[${i + 1}] (${h.document}${h.section ? ` › ${h.section}` : ""}, v${h.version}, score ${h.score})\n${h.content}`).join("\n\n");
         },
         {
           name: "knowledge_base_search",

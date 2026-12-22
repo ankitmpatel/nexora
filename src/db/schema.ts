@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, real, blob, index, primaryKey, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { WorkflowGraph } from "@/engine/types";
+import type { ChunkingConfig, DocumentMetadata } from "@/lib/rag/chunkingConfig";
 
 const now = () => Date.now();
 
@@ -236,6 +237,8 @@ export const knowledgeBases = sqliteTable("knowledge_bases", {
   description: text("description").notNull().default(""),
   embeddingProvider: text("embedding_provider").notNull(),
   embeddingModel: text("embedding_model").notNull(),
+  /** Chunking for new documents that don't name their own. Null: the original recursive 1000/150. */
+  chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
   createdAt: integer("created_at").notNull().$defaultFn(now),
 });
 
@@ -247,11 +250,36 @@ export const kbDocuments = sqliteTable(
       .notNull()
       .references(() => knowledgeBases.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    /** The current version's content; earlier versions are in kb_document_versions. */
     content: text("content").notNull(),
     chunkCount: integer("chunk_count").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    metadata: text("metadata_json", { mode: "json" }).$type<DocumentMetadata>(),
+    chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
+    createdAt: integer("created_at").notNull().$defaultFn(now),
+    updatedAt: integer("updated_at").notNull().default(0).$defaultFn(now),
+  },
+  (t) => [index("kb_documents_kb_idx").on(t.kbId), index("kb_documents_kb_name_idx").on(t.kbId, t.name)],
+);
+
+/** Every version of a document: what it said, how it was chunked, and its metadata at the time. */
+export const kbDocumentVersions = sqliteTable(
+  "kb_document_versions",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => kbDocuments.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    content: text("content").notNull(),
+    metadata: text("metadata_json", { mode: "json" }).$type<DocumentMetadata>(),
+    chunking: text("chunking_json", { mode: "json" }).$type<ChunkingConfig>(),
+    chunkCount: integer("chunk_count").notNull().default(0),
+    note: text("note").notNull().default(""),
     createdAt: integer("created_at").notNull().$defaultFn(now),
   },
-  (t) => [index("kb_documents_kb_idx").on(t.kbId)],
+  (t) => [uniqueIndex("kb_document_versions_doc_version_unique").on(t.documentId, t.version)],
 );
 
 export const kbChunks = sqliteTable(
@@ -264,11 +292,19 @@ export const kbChunks = sqliteTable(
     documentId: text("document_id")
       .notNull()
       .references(() => kbDocuments.id, { onDelete: "cascade" }),
+    /** The document version these chunks were made from. Only the current version's chunks are kept. */
+    version: integer("version").notNull().default(1),
+    chunkIndex: integer("chunk_index").notNull().default(0),
+    /** The matched unit: the chunk as the strategy cut it. */
     content: text("content").notNull(),
+    /** What was embedded, when it isn't `content` (e.g. markdown with its heading path). */
+    embedText: text("embed_text"),
+    /** What retrieval returns instead of `content` (parent chunk, sentence window). */
+    context: text("context"),
     metadata: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>(),
     embedding: blob("embedding", { mode: "buffer" }).notNull(),
   },
-  (t) => [index("kb_chunks_kb_idx").on(t.kbId)],
+  (t) => [index("kb_chunks_kb_idx").on(t.kbId), index("kb_chunks_doc_idx").on(t.documentId)],
 );
 
 /** OAuth settings and state for an HTTP MCP server. Secrets and tokens never leave the server. */
