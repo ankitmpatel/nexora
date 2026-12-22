@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Activity, Bot, Download, GitBranch, ShieldAlert, ShieldCheck, Workflow, Wrench } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Activity, Bot, Download, GitBranch, Loader2, Play, RotateCcw, ShieldAlert, ShieldCheck, Workflow, Wrench } from "lucide-react";
 import type { Run, RunAuditEvent, RunSpan, RunStep } from "@/db/schema";
-import { Badge, Card, Label, StatusDot, api, cn, duration, formatMs, formatTokens, formatUsd } from "./ui";
+import { Badge, Button, Card, Label, StatusDot, api, cn, duration, formatMs, formatTokens, formatUsd } from "./ui";
 import { OutputView } from "./editor/RunPanel";
 import { ApprovalCard, type ApprovalCardData } from "./ApprovalCard";
 import { LocalTime } from "@/components/Time";
@@ -28,6 +29,8 @@ export interface RunTrace {
   spans: RunSpan[];
   children: ChildRun[];
   parent: { id: string; workflowId: string; workflowName: string } | null;
+  /** Whether the run can continue from the step that failed; reason says why not. */
+  retry: { ok: true } | { ok: false; reason: string };
 }
 
 type Selection = { kind: "step"; id: string } | { kind: "span"; id: string } | null;
@@ -83,6 +86,7 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
           )}
         </div>
       )}
+      {(run.status === "failed" || run.status === "succeeded" || run.status === "cancelled") && <RunActions data={data} onRetried={refresh} />}
       <Summary run={run} parent={parent} subRuns={children} />
       <div className="flex items-center gap-4 border-b border-border text-sm">
         {(
@@ -101,6 +105,51 @@ export function RunDetail({ initial, labels }: { initial: RunTrace; labels: Reco
       {tab === "timeline" && <Timeline data={data} labels={labels} selected={selected} onSelect={setSelected} />}
       {tab === "io" && <InputOutput run={run} />}
       {tab === "audit" && <AuditView run={run} labels={labels} />}
+    </div>
+  );
+}
+
+// ---- re-run and retry ----
+
+/** Re-run (a new run with the same input) and, for a failed run, retry from the step that failed (the same run). */
+function RunActions({ data, onRetried }: { data: RunTrace; onRetried: () => Promise<unknown> }) {
+  const router = useRouter();
+  const { run, retry } = data;
+  const [busy, setBusy] = useState<"retry" | "rerun" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const act = async (kind: "retry" | "rerun") => {
+    setBusy(kind);
+    setError(null);
+    try {
+      const res = await api<{ runId: string }>(`/api/runs/${run.id}/${kind}`, { method: "POST" });
+      if (kind === "rerun") router.push(`/runs/${res.runId}`);
+      else await onRetried();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {run.status === "failed" && (
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => void act("retry")}
+          disabled={!retry.ok || busy !== null}
+          title={retry.ok ? "Continue this run from the step that failed, with the version it used. Steps that finished aren't run again." : retry.reason}
+        >
+          {busy === "retry" ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Retry from failed step
+        </Button>
+      )}
+      <Button size="sm" onClick={() => void act("rerun")} disabled={busy !== null} title={run.isDraft ? "A new run with the same input, on the current draft" : "A new run with the same input, on the current published version"}>
+        {busy === "rerun" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />} Re-run
+      </Button>
+      {run.status === "failed" && !retry.ok && <span className="text-xs text-muted">{retry.reason}</span>}
+      {error && <span className="text-xs text-danger">{error}</span>}
     </div>
   );
 }

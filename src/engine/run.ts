@@ -8,7 +8,9 @@ import { getCheckpointer } from "@/lib/llm/checkpointer";
 import { cancelRun, emit, getSignal, openChannel } from "./bus";
 import { AuditLog, digest, sha256, canonicalJson } from "./audit";
 import { RunTracer, addTotals, emptyTotals, toStepUsage, usageColumns, type UsageTotals } from "./trace";
-import { canGraphPause, compileWorkflow, NODE_TAG_PREFIX, type StreamEventLike } from "./compile";
+import { compileWorkflow, NODE_TAG_PREFIX, type StreamEventLike } from "./compile";
+import { diffGraphs } from "./diff";
+import { validateGraph } from "./validate";
 import type { RunContext } from "./context";
 import type { WorkflowStateType } from "./state";
 import type { ApprovalDecision, PendingApproval, WorkflowGraph } from "./types";
@@ -232,7 +234,8 @@ function finish(x: Execution, outcome: { status: "succeeded" | "failed" | "cance
     .where(eq(schema.runs.id, runId))
     .run();
   emit(runId, { type: "run_finished", status: outcome.status, output: outcome.output, error: outcome.error, at: Date.now(), usage: toStepUsage(usage) });
-  if (canGraphPause(x.graph)) void getCheckpointer().deleteThread(threadId(runId)).catch(() => {});
+  // A failed top-level run keeps its checkpoints, so it can be retried from the step that failed.
+  if (outcome.status !== "failed" || x.parentRunId) void getCheckpointer().deleteThread(threadId(runId)).catch(() => {});
   afterEnd(runId, x.parentRunId);
   return { runId, ...outcome, usage };
 }
@@ -326,10 +329,11 @@ function execute(x: Execution, runCtx: RunContext, input: unknown): Promise<RunO
 async function executeGraph(x: Execution, runCtx: RunContext, input: unknown): Promise<RunOutcome> {
   const { runId, wf, graph, signal, tracer } = x;
   try {
-    const checkpointed = canGraphPause(graph);
-    const compiled = compileWorkflow(graph, checkpointed ? { checkpointer: getCheckpointer() } : {});
+    // Every run is checkpointed: a run can pause (Approval, a question, a sub-run, a long Delay), and a
+    // failed run can be retried from the step that failed instead of from the start.
+    const compiled = compileWorkflow(graph, { checkpointer: getCheckpointer() });
     const known = new Set(graph.nodes.map((n) => n.id));
-    const lgConfig = checkpointed ? { configurable: { thread_id: threadId(runId) } } : {};
+    const lgConfig = { configurable: { thread_id: threadId(runId) } };
     let rootRunId: string | undefined;
     let finalState: WorkflowStateType | undefined;
 
@@ -338,7 +342,7 @@ async function executeGraph(x: Execution, runCtx: RunContext, input: unknown): P
       recursionLimit: wf.recursionLimit,
       signal,
       ...lgConfig,
-      configurable: { ...(lgConfig.configurable ?? {}), wfRun: runCtx },
+      configurable: { ...lgConfig.configurable, wfRun: runCtx },
       callbacks: [tracer],
     });
     for await (const ev of stream as AsyncIterable<StreamEventLike>) {
@@ -362,16 +366,14 @@ async function executeGraph(x: Execution, runCtx: RunContext, input: unknown): P
       }
     }
 
-    if (checkpointed) {
-      const snap = await compiled.getState(lgConfig);
-      const waits = snap.tasks.flatMap((t) => (t.interrupts ?? []).filter((i) => i.id).map((i) => ({ id: i.id!, value: i.value as WaitRequest })));
-      if (waits.length) {
-        // Nodes refuse to pause when they can't, so this is a safety net.
-        if (!x.canPause) throw new Error("This workflow paused, but it was started by an agent's tool, which can't wait. Use a Run workflow step instead.");
-        return await pause(x, waits);
-      }
-      finalState = snap.values as WorkflowStateType;
+    const snap = await compiled.getState(lgConfig);
+    const waits = snap.tasks.flatMap((t) => (t.interrupts ?? []).filter((i) => i.id).map((i) => ({ id: i.id!, value: i.value as WaitRequest })));
+    if (waits.length) {
+      // Nodes refuse to pause when they can't, so this is a safety net.
+      if (!x.canPause) throw new Error("This workflow paused, but it was started by an agent's tool, which can't wait. Use a Run workflow step instead.");
+      return await pause(x, waits);
     }
+    finalState = snap.values as WorkflowStateType;
     return finish(x, { status: "succeeded", output: computeRunOutput(finalState) });
   } catch (err) {
     const aborted = getSignal(runId)?.aborted;
@@ -577,6 +579,97 @@ export async function resumeRun(runId: string): Promise<{ runId: string; done: P
   };
   emit(runId, { type: "run_started", runId, at: Date.now() });
   return { runId, done: execute(x, makeRunContext(x, resumeSteps), new Command({ resume })) };
+}
+
+/** Why a run can't be retried; the message is meant for people. */
+export class RunRetryError extends Error {}
+
+type RunRow = typeof schema.runs.$inferSelect;
+
+/** The exact graph a run used: its snapshot (draft, audited and paused runs) or its kept version. */
+function graphOfRun(run: RunRow): WorkflowGraph | null {
+  if (run.graphSnapshot) return run.graphSnapshot;
+  if (run.workflowVersion === null) return null;
+  const v = db
+    .select({ graph: schema.workflowVersions.graph })
+    .from(schema.workflowVersions)
+    .where(and(eq(schema.workflowVersions.workflowId, run.workflowId), eq(schema.workflowVersions.version, run.workflowVersion)))
+    .get();
+  return v?.graph ?? null;
+}
+
+/** Whether a run can continue from the step that failed, and if not, why. */
+export async function retryInfo(run: RunRow): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (run.status !== "failed") return { ok: false, reason: "Only failed runs can be retried." };
+  if (run.parentRunId) return { ok: false, reason: "This run was started by another run. Retry that one: it starts this step again." };
+  if (!graphOfRun(run)) return { ok: false, reason: "The version this run used isn't kept. Re-run it instead." };
+  const saved = await getCheckpointer().getTuple({ configurable: { thread_id: threadId(run.id) } });
+  if (!saved) return { ok: false, reason: "This run failed before retrying was possible, so there's nothing to continue from. Re-run it instead." };
+  return { ok: true };
+}
+
+/**
+ * Continue a failed run from the step that failed. Steps that finished aren't run again: their outputs
+ * come from the run's checkpoint. The same run continues, so its steps, tokens and cost add up.
+ *
+ * from "run" (default): the graph the run used. from "editor": the editor's graph (the draft, else the published
+ * one), so a fixed setting is picked up; only allowed when its steps and connections are the run's.
+ */
+export async function retryRun(runId: string, opts: { actor?: RunActor; from?: "run" | "editor" } = {}): Promise<{ runId: string; done: Promise<RunOutcome> }> {
+  const run = db.select().from(schema.runs).where(eq(schema.runs.id, runId)).get();
+  if (!run) throw new RunRetryError("Run not found");
+  const info = await retryInfo(run);
+  if (!info.ok) throw new RunRetryError(info.reason);
+  const { wf, agent } = loadWorkflow(run.workflowId);
+  const original = graphOfRun(run)!;
+
+  let graph = original;
+  let version: { workflowVersion: number | null; isDraft: boolean; graphSnapshot: WorkflowGraph | null } | null = null;
+  if (opts.from === "editor") {
+    graph = wf.draftGraph ?? wf.graph;
+    const d = diffGraphs(original, graph);
+    if (d.nodesAdded.length || d.nodesRemoved.length || d.edgesAdded || d.edgesRemoved || d.nodesChanged.some((n) => n.fields.includes("type"))) {
+      throw new RunRetryError("Steps or connections changed since this run, so it can't continue from where it failed. Re-run it instead.");
+    }
+    const errors = validateGraph(graph).filter((i) => i.level === "error");
+    if (errors.length) throw new RunRetryError(`Fix the errors first: ${errors.map((e) => e.message).join(" ")}`);
+    const isDraft = wf.draftGraph !== null;
+    // From here on the run uses this graph; keep it, so a later pause resumes on it too.
+    version = { workflowVersion: isDraft ? null : wf.version, isDraft, graphSnapshot: graph };
+  }
+
+  // Only one caller gets to retry.
+  const claimed = db
+    .update(schema.runs)
+    .set({ status: "running", error: null, finishedAt: null, auditHash: null, ...(version ?? {}) })
+    .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, "failed")))
+    .run();
+  if (claimed.changes !== 1) throw new RunRetryError("This run is already being retried.");
+
+  const signal = openChannel(runId).controller.signal;
+  const audit = run.audited ? AuditLog.resume(runId) : undefined;
+  const tracer = new RunTracer(runId, { persistSpans: run.traced, audit });
+  // Totals so far, so the run counts the failed attempt too.
+  const stepRows = db.select({ models: schema.runSteps.models }).from(schema.runSteps).where(eq(schema.runSteps.runId, runId)).all();
+  addTotals(tracer.run, totalsOf(run, [...new Set(stepRows.flatMap((s) => s.models ?? []))]));
+  audit?.append("run.retried", {
+    actor: opts.actor ?? null,
+    from: opts.from ?? "run",
+    previousError: run.error,
+    ...(version ? { workflowVersion: version.workflowVersion, draft: version.isDraft, graphSha256: sha256(canonicalJson(graph)) } : {}),
+  });
+
+  const x: Execution = { runId, wf, agent, graph, sessionId: run.sessionId ?? "default", depth: depthOf(run), canPause: true, parentRunId: null, signal, tracer, audit };
+  emit(runId, { type: "run_started", runId, at: Date.now() });
+  // No input: LangGraph continues from the last checkpoint, running only what hadn't finished.
+  return { runId, done: execute(x, makeRunContext(x), null) };
+}
+
+/** Start a new run of the same workflow with the same input and session. A draft run re-runs the current draft. */
+export function rerunRun(runId: string, opts: { actor?: RunActor; allowDraft?: boolean } = {}) {
+  const run = db.select().from(schema.runs).where(eq(schema.runs.id, runId)).get();
+  if (!run) throw new RunRetryError("Run not found");
+  return startRun({ workflowId: run.workflowId, input: run.input ?? {}, sessionId: run.sessionId ?? undefined, trigger: "manual", actor: opts.actor, draft: run.isDraft && opts.allowDraft !== false });
 }
 
 /** Resume waiting runs whose timer came due. Called every minute by the scheduler. */

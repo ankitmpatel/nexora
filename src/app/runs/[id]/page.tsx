@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { loadOr404 } from "@/lib/api";
 import { getRunTrace, getWorkflow } from "@/lib/repo";
+import { retryInfo } from "@/engine/run";
 import { PageHeader } from "@/components/PageHeader";
 import { RunDetail } from "@/components/RunDetail";
 import { requireUser } from "@/lib/auth/dal";
@@ -18,7 +19,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[id]">) {
   return (
     <>
       <PageHeader back={<Link href={`/workflows/${wf.id}`} className="hover:text-fg">← {wf.name}</Link>} title={`Run ${run.id}`} description={`${run.trigger} · ${run.isDraft ? "draft" : run.workflowVersion ? `v${run.workflowVersion}` : "version unknown"} · session ${run.sessionId ?? "—"}`} />
-      <RunDetail initial={trace} labels={labels} />
+      <RunDetail initial={{ ...trace, retry: await retryInfo(run) }} labels={labels} />
     </>
   );
 }

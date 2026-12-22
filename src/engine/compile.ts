@@ -206,13 +206,6 @@ export function waitMessage(v: WaitRequest | undefined): string {
   return v.message;
 }
 
-/** Graphs that may pause (Approval, a sub-run that pauses, a long Delay, an agent asking a person) run with a checkpointer. */
-export function canGraphPause(graph: WorkflowGraph): boolean {
-  return graph.nodes.some(
-    (n) => ["approval", "run_workflow", "for_each", "delay"].includes(n.type) || (n.type === "agent" && ((n.data?.config?.tools as string[] | undefined) ?? []).includes("ask_human")),
-  );
-}
-
 /**
  * Compile a canvas graph into a LangGraph StateGraph.
  * - plain edges → addEdge (fan-out runs branches in parallel)

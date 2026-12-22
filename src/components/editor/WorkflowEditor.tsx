@@ -297,6 +297,21 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
     [save, listen, resetRun, applyRunEvent],
   );
 
+  /** Continue the failed run from the step that failed, with what's on the canvas (saved first). */
+  const retry = useCallback(async (): Promise<string | null> => {
+    const runId = useEditor.getState().run.runId;
+    if (!runId) return null;
+    if (useEditor.getState().dirty && !(await save())) return "Save your changes first.";
+    try {
+      await api(`/api/runs/${runId}/retry`, { method: "POST", json: { from: "editor" } });
+      // The same run continues: keep what the failed attempt showed and add to it.
+      listen(runId, { keep: true });
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, [save, listen]);
+
   const cancel = async () => {
     const runId = useEditor.getState().run.runId;
     if (runId) await api(`/api/runs/${runId}/cancel`, { method: "POST" });
@@ -433,7 +448,7 @@ function EditorInner({ meta: initialMeta, agentName, graph, issues: initialIssue
             </ReactFlow>
             <ChatDock />
           </div>
-          {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={(id) => listen(id)} onResumed={(id) => listen(id, { keep: true })} onClose={() => setShowRun(false)} />}
+          {showRun && <RunPanel onRun={runWorkflow} onCancel={cancel} onLoadRun={(id) => listen(id)} onResumed={(id) => listen(id, { keep: true })} onRetry={retry} onClose={() => setShowRun(false)} />}
         </div>
         <ConfigPanel onDelete={deleteNode} />
       </div>

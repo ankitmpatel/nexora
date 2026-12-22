@@ -111,7 +111,7 @@ curl -X POST http://localhost:3000/api/workflows/<workflow-id>/run \
   -d '{"input": {"text": "hello"}, "wait": true}'
 ```
 
-- **Where keys work:** only on the run endpoints: `POST /api/workflows/:id/run`, `GET /api/workflows/:id/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/stream` and `POST /api/runs/:id/cancel`. Any other endpoint answers `403` to a key, so a leaked key can't edit workflows, read settings or create more keys.
+- **Where keys work:** only on the run endpoints: `POST /api/workflows/:id/run`, `GET /api/workflows/:id/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/stream`, `POST /api/runs/:id/cancel`, `POST /api/runs/:id/rerun` and `POST /api/runs/:id/retry`. Any other endpoint answers `403` to a key, so a leaked key can't edit workflows, read settings or create more keys.
 - **Who a key acts as:** its owner. Runs it starts show the trigger `api`. A key can be limited to chosen workflows and can expire after 30 days, 90 days or a year. Revoking it, or deleting its owner, stops it at once. Changing a password doesn't revoke keys.
 - **How keys are stored:** only as a SHA-256 hash. The workflow ID is in the editor's URL (`/workflows/<id>`).
 
@@ -203,7 +203,15 @@ Without the audit log, runs still record who started them, but not their IP or u
 
 **Runs page.** **Runs** in the side bar lists every workflow's runs, newest first. Tabs filter by status and show how many runs each has. You can also filter by agent, workflow, trigger and period (24 hours, 7 days, 30 days), and search by run id, workflow name or error text. Sub-runs (started by Run workflow, For each or an agent's tool) show under the run that started them, unless **Sub-runs** is on. Filters are kept in the URL, so a filtered view can be bookmarked or shared, and the list refreshes itself while runs are going.
 
-API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. `GET /api/runs` lists runs across workflows with the same filters as the page (`status`, `trigger`, `agent`, `workflow`, `period`, `q`, `sub=1`), 50 at a time, plus `counts` per status; pass the returned `nextCursor` as `cursor` for the next page. It's for signed-in users only. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
+**Re-run and retry.** A finished run's page has **Re-run**: a new run with the same input and session, on the current published version (a draft run re-runs the current draft). A failed run also has **Retry from failed step**: the same run continues from the step that failed. Steps that had finished aren't run again, so you don't pay for their LLM calls twice, and the run's steps, tokens and cost add up across both attempts.
+
+- **On the run page,** retry uses the version the run used. It's for errors that go away by themselves, such as a rate limit or a server that was down.
+- **In the editor's console,** retry uses what's on the canvas, so you can fix the failing step's settings and continue. This works as long as the steps and connections are the same as when the run started. If they changed, re-run instead.
+- **Retry isn't offered** for sub-runs (retry the run that started them, which starts that step again), or for runs that failed before this feature existed. The run page says why.
+- **How it works:** every run is checkpointed in `data/checkpoints.db` while it runs. A failed top-level run keeps its checkpoint, so it can be retried; every other run's checkpoint is removed when it finishes. Checkpoints of failed runs aren't cleaned up yet, so a workflow that fails often makes the file grow.
+- **A parallel branch** that was still going when another branch failed finishes in the background, but its result isn't kept, so a retry runs it again.
+
+API: `GET /api/runs/:id` returns the run with its `steps`, `spans`, sub-workflow `children` and `parent`; `GET /api/workflows/:id/usage?days=30` returns totals. `POST /api/runs/:id/rerun` returns the new run's `runId`. `POST /api/runs/:id/retry` continues the run, with `{ "from": "editor" }` to use the editor's graph (signed-in users only); it answers `409` with the reason when the run can't be retried, and `GET /api/runs/:id` includes `retry: { ok, reason }`. `GET /api/runs` lists runs across workflows with the same filters as the page (`status`, `trigger`, `agent`, `workflow`, `period`, `q`, `sub=1`), 50 at a time, plus `counts` per status; pass the returned `nextCursor` as `cursor` for the next page. It's for signed-in users only. Code: `src/engine/trace.ts` (a LangChain callback handler that attributes calls to steps through `wf_run` / `wf_step` metadata), `src/engine/audit.ts`, and `src/lib/llm/pricing.ts`.
 
 ## Memory & RAG
 

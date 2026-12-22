@@ -194,9 +194,10 @@ export const useEditor = create<EditorState>((set) => ({
       const r: RunView = { ...s.run, log: [...s.run.log] };
       switch (e.type) {
         case "run_started":
-          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : "Run started" });
+          r.log.push({ at: e.at, kind: "info", text: r.status === "waiting" ? "Approved or rejected: run resumed" : r.status === "failed" ? "Retrying from the step that failed" : "Run started" });
           r.status = "running";
           r.approvals = undefined;
+          r.error = undefined;
           break;
         case "node_started":
           r.nodeStatus = { ...r.nodeStatus, [e.nodeId]: "running" };
